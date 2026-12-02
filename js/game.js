@@ -72,6 +72,8 @@ export class Game {
     this.laps = cfg.mode === 'free' ? Infinity : cfg.mode === 'drift' ? Infinity : cfg.laps;
     this.wrongT = 0; this.sendT = 0;
     this.ghost = null; this.ghostRec = []; this.ghostRecT = 0;
+    // çok oyunculu: herkes yüklenip host "go" diyene kadar bekle; bitiş sırası host'tan gelir
+    this.mpWait = !!cfg.mp; this.loadInfo = null; this.mpOrder = []; this.dnfT = null;
 
     // ---------- oyuncu
     const save = app.save;
@@ -121,7 +123,7 @@ export class Game {
       spot.castShadow = S.rtx;
       spot.shadow.mapSize.set(1024, 1024);
       this.player.model.root.add(spot, spot.target);
-      this.headlight = spot;
+      this.headlight = spot; this.headlightI = spot.intensity;
       for (const r of this.racers) r.model.setLights(true, this.night);
     }
     this.applyCubeEnv();
@@ -170,6 +172,7 @@ export class Game {
     proxy.placeAt(gp.x, gp.z, gp.heading);
     model.root.position.copy(proxy.pos); model.root.quaternion.copy(proxy.quat);
     const r = { id: p.id, name: p.name, car, cs, veh: proxy, model, remote: true, lap: 0, idx: 0, finished: false, finishTime: null, score: 0, color: cs.paint.color, steer: 0, speed: 0, prog: 0 };
+    r.tag = nameTag(p.name, cs.paint.color); model.root.add(r.tag);
     this.remotes.set(p.id, r);
     return r;
   }
@@ -399,7 +402,7 @@ export class Game {
 
   // ------------------------------------------------------------
   update(dt) {
-    dt = Math.min(dt, 0.05);
+    dt = Math.min(dt, 0.08); // düşük FPS'te ağır çekime düşmesin (çok oyunculuda adaletsizlik)
     this.time += dt;
     const P = this.player, v = P.veh, S = this.settings;
     if (this.state === 'replay') { this.updateReplay(dt); return; }
@@ -412,7 +415,12 @@ export class Game {
     if (this.state === 'intro') {
       this.introT += dt;
       this.showIntro(true);
-      if (this.introT > 4.2 || (this.introT > 0.6 && (inp.throttle > 0.6 || inp.brake > 0.6 || inp.handbrake))) { this.state = 'countdown'; this.countT = 0; this.showIntro(false); this.camSnap = true; }
+      if (this.mpWait) {
+        // herkes aynı anda başlasın: geri sayımı host belirler
+        if (this.introT > 4.2) this.introT = 4.2;
+        if (this.goAtLocal && Date.now() >= this.goAtLocal) this.startCountdownMp();
+        else { const li = this.loadInfo; this.hud.message(this.goAtLocal ? 'HAZIR OL!' : 'RAKİPLER BEKLENİYOR' + (li ? ` ${li.n}/${li.of}` : '…'), '', 0.3); }
+      } else if (this.introT > 4.2 || (this.introT > 0.6 && (inp.throttle > 0.6 || inp.brake > 0.6 || inp.handbrake))) { this.state = 'countdown'; this.countT = 0; this.showIntro(false); this.camSnap = true; }
     }
     // geri sayım
     if (this.state === 'countdown') {
@@ -432,6 +440,12 @@ export class Game {
       }
     } else if (this.state === 'race' || this.state === 'finished') {
       this.raceTime += dt;
+      if (this.dnfT != null && !P.finished) {
+        const prev = Math.ceil(this.dnfT);
+        this.dnfT -= dt;
+        if (Math.ceil(this.dnfT) !== prev && (prev <= 10 || prev % 5 === 0)) { this.hud.message(`SON ${Math.max(0, Math.ceil(this.dnfT))} SANİYE`, prev <= 10 ? 'warn' : '', 1.1); if (prev <= 5) sfx('beep'); }
+        if (this.dnfT <= 0) { P.dnf = true; this.finishPlayer(); }
+      }
     }
 
     // kontroller
@@ -445,7 +459,7 @@ export class Game {
       if (inp.shiftDown) c.shiftDown = true;
       if (inp.camera) { this.camMode = (this.camMode + 1) % 5; S.camera = this.camMode; this.camSnap = true; }
       if (inp.reset && racing) this.respawn(P);
-      if (inp.lights && this.player.model) { this.lightsOn = !this.player.model.lightsOn; this.player.model.setLights(this.lightsOn, this.night); if (this.headlight) this.headlight.visible = this.lightsOn; }
+      if (inp.lights && this.player.model) { this.lightsOn = !this.player.model.lightsOn; this.player.model.setLights(this.lightsOn, this.night); if (this.headlight) this.headlight.intensity = this.lightsOn ? this.headlightI : 0; }
       this.lookBack = inp.look;
     } else { c.throttle = 0; c.brake = 0.5; c.nitro = false; }
     if (P.finished) { c.throttle = 0.25; c.brake = 0; c.nitro = false; c.steer = this.autoSteer(P); }
@@ -469,8 +483,8 @@ export class Game {
     this.acc += dt;
     let n = 0;
     const remoteVehs = [...this.remotes.values()].map(r => r.veh);
-    while (this.acc >= DT && n < 20) {
-      for (const r of this.racers) r.veh.step(DT);
+    while (this.acc >= DT && n < 26) {
+      for (const r of this.racers) { r.veh.step(DT); this.nanGuard(r); }
       for (let i = 0; i < this.racers.length; i++) {
         for (let j = i + 1; j < this.racers.length; j++) {
           const A = this.racers[i], B = this.racers[j];
@@ -486,7 +500,7 @@ export class Game {
       }
       this.acc -= DT; n++;
     }
-    if (n >= 20) this.acc = 0;
+    if (n >= 26) this.acc = 0;
     if (v.nitroActive && !wasNitro) { sfx('nitroStart'); this.app.unlock('nitro'); }
     const kmhNow = v.speed * 3.6;
     if (kmhNow >= 250) this.app.unlock('speed_250');
@@ -845,6 +859,19 @@ export class Game {
     document.getElementById('dTotal').textContent = Math.round(d.total).toLocaleString('tr-TR');
   }
 
+  // fizik NaN/sonsuz değer üretirse (aşırı sert çarpışma) aracı son sağlam konuma döndür
+  nanGuard(r) {
+    const v = r.veh, p = v.pos, q = v.quat, w = v.vel;
+    const ok = Number.isFinite(p.x + p.y + p.z + q.x + q.y + q.z + q.w + w.x + w.y + w.z) && Math.abs(p.y) < 500 && w.lengthSq() < 160000;
+    if (ok) { if (!r._safe) r._safe = { x: 0, z: 0, h: 0, i: 0 }; if ((this._safeN = (this._safeN || 0) + 1) % 30 === 0) { r._safe.x = p.x; r._safe.z = p.z; r._safe.i = v.trackIdx; } return; }
+    const s = r._safe || { x: 0, z: 0, i: 0 };
+    const pt = this.track.pointAt(s.i || 0, 0);
+    v.placeAt(Number.isFinite(s.x) ? s.x : pt.x, Number.isFinite(s.z) ? s.z : pt.z, pt.heading);
+    v.vel.set(0, 0, 0); if (v.angVel) v.angVel.set(0, 0, 0);
+    v.trackIdx = s.i || 0;
+    if (r.isPlayer) this.camSnap = true;
+  }
+
   respawn(r) {
     const v = r.veh, tr = this.track;
     const info = tr.nearest(v.pos.x, v.pos.z, v.trackIdx);
@@ -867,9 +894,11 @@ export class Game {
     sfx('finish', myPos === 1 || this.mode !== 'race' ? 1 : 0);
     this.fx.onFirework = () => { if (this.fx.fireworks) setTimeout(() => sfx('boom'), 250 + Math.random() * 300); };
     this.finishCam = { t: 0 };
-    if (this.mode === 'drift') this.hud.message('SÜRE DOLDU!', 'good', 2.5);
+    if (P.dnf) this.hud.message('SÜRE BİTTİ — DNF', 'warn', 2.5);
+    else if (this.mode === 'drift') this.hud.message('SÜRE DOLDU!', 'good', 2.5);
+    else if (this.net && this.mode === 'race') { const k = this.mpOrder.length + (this.mpOrder.includes(this.net.myId) ? 0 : 1); this.hud.message(k === 1 ? '🏆 KAZANDIN!' : `${k}. OLDUN`, 'good', 3); }
     else this.hud.message('BİTİŞ!', 'good', 2.5);
-    if (this.net) this.net.sendFinish({ time: P.finishTime, best: P.best, score: Math.round(this.drift.total) });
+    if (this.net) this.net.sendFinish({ time: P.finishTime, best: P.best, score: Math.round(this.drift.total), dnf: !!P.dnf });
     setTimeout(() => this.app.showResults(this), 2600);
   }
 
@@ -902,14 +931,40 @@ export class Game {
       // tekerlek yüksekliği (basit)
       r.model.setBrake(s.b ? 1 : 0);
       r.model.setFlames(s.n ? 1 : 0, this.time);
+      if (r.tag) { const d = R.position.distanceTo(this.camera.position); r.tag.visible = d > 4 && d < 180 && this.state !== 'replay'; r.tag.material.opacity = Math.min(1, (180 - d) / 40); }
     }
     for (const [id, r] of this.remotes) if (!net.players.has(id)) { this.scene.remove(r.model.root); r.model.dispose(); this.remotes.delete(id); }
   }
 
   remoteFinish(msg) {
     const r = this.remotes.get(msg.id);
-    if (r) { r.finished = true; r.finishTime = msg.time; r.best = msg.best; r.score = msg.score; }
+    if (r) { r.finished = true; r.finishTime = msg.time; r.best = msg.best; r.score = msg.score; r.dnf = !!msg.dnf; }
+    // biri bitirdi: yarışta kalanlara son 45 saniye
+    if (!msg.dnf && this.mode === 'race' && !this.player.finished && this.dnfT == null) {
+      this.dnfT = 45;
+      this.hud.message(`${r ? r.name : 'Rakip'} BİTİRDİ · SON 45 SANİYE`, 'warn', 2.5);
+    }
     if (this.app.resultsGame === this) this.app.showResults(this);
+  }
+
+  // host'un belirlediği bitiş sırası (çizgiyi ilk geçen kazanır)
+  setOrder(ids) {
+    this.mpOrder = ids.slice();
+    if (this.app.resultsGame === this) this.app.showResults(this);
+  }
+
+  // host "go" dedi: herkes aynı anda geri sayıma başlar
+  // at: host saatinde başlama anı, off: host saati - yerel saat. Saatler çok farklıysa gecikme tahminine düş.
+  mpGo(m = {}) {
+    if (!this.mpWait || this.goAtLocal) return;
+    let local = Date.now() + 800;
+    if (typeof m.at === 'number') { const l = m.at - (m.off || 0); if (Math.abs(l - Date.now()) < 6000) local = l; }
+    else if (m.lat) local = Date.now() - m.lat * 1000;
+    this.goAtLocal = local;
+  }
+  startCountdownMp() {
+    this.mpWait = false; this.goWall = Date.now();
+    if (this.state === 'intro') { this.state = 'countdown'; this.countT = Math.max(0, Math.min(4, (Date.now() - this.goAtLocal) / 1000)); this.countStep = -1; this.showIntro(false); this.camSnap = true; }
   }
 
   // ---------- sıralama
@@ -918,8 +973,16 @@ export class Game {
     const list = [];
     for (const r of this.racers) list.push({ r, name: r.name, me: r.isPlayer, car: r.car.name, finished: r.finished, time: r.finishTime, best: r.best, prog: r.lap * N + r.veh.trackIdx, score: r.isPlayer ? Math.round(this.drift.total + this.drift.pts) : 0, color: r.color });
     for (const r of this.remotes.values()) list.push({ r, name: r.name, me: false, car: r.car.name, finished: r.finished, time: r.finishTime, best: r.best, prog: r.lap * N + r.idx, score: r.score, color: r.color });
-    if (this.mode === 'drift') list.sort((a, b) => b.score - a.score);
-    else list.sort((a, b) => (a.finished && b.finished) ? a.time - b.time : a.finished ? -1 : b.finished ? 1 : b.prog - a.prog);
+    if (this.mode === 'drift') { list.sort((a, b) => b.score - a.score); return list; }
+    if (this.net) {
+      // çok oyunculu: bitirenler çizgiyi geçiş sırasına göre (host), sonra yarışanlar ilerlemeye göre, DNF en sonda
+      const myId = this.net.myId, ord = this.mpOrder;
+      for (const e of list) { e.id = e.me ? myId : e.r.id; e.dnf = !!e.r.dnf; e.oi = ord.indexOf(e.id); }
+      const rank = (e) => e.dnf ? 3 : e.finished ? 1 : 2;
+      list.sort((a, b) => rank(a) - rank(b) || (rank(a) === 1 ? ((a.oi < 0 ? 99 : a.oi) - (b.oi < 0 ? 99 : b.oi) || a.time - b.time) : rank(a) === 2 ? b.prog - a.prog : 0));
+      return list;
+    }
+    list.sort((a, b) => (a.finished && b.finished) ? a.time - b.time : a.finished ? -1 : b.finished ? 1 : b.prog - a.prog);
     return list;
   }
 
@@ -1091,7 +1154,10 @@ export class Game {
     for (const r of this.remotes.values()) others.push(r);
     for (const r of others) r._d = r.veh.pos.distanceToSquared(cam.position);
     others.sort((a, b) => a._d - b._d);
-    const want = new Set(others.slice(0, 4).filter(r => r._d < 220 * 220).map(r => r.id));
+    // histerezis: yeni ses yalnızca en yakın 3 araca açılır, mevcut ses ilk 5'te ve 260 m içinde kaldıkça korunur
+    // (sürekli aç/kapa hem tık sesi hem işlemci yükü yapıyordu)
+    const want = new Set();
+    others.forEach((r, i) => { if ((i < 3 && r._d < 200 * 200) || (this.voices.has(r.id) && i < 5 && r._d < 260 * 260)) want.add(r.id); });
     for (const [id, vc] of this.voices) if (!want.has(id)) { vc.stop(); this.voices.delete(id); }
     for (const r of others) {
       if (!want.has(r.id)) continue;
@@ -1137,3 +1203,20 @@ export class Game {
 }
 
 function esc(s) { return String(s).replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c])); }
+
+// çok oyunculu: rakibin üstünde isim etiketi
+function nameTag(name, color) {
+  const c = document.createElement('canvas'); c.width = 512; c.height = 112;
+  const g = c.getContext('2d');
+  g.font = '700 54px Rajdhani, Arial, sans-serif';
+  const txt = String(name || 'Pilot').slice(0, 16).toUpperCase();
+  const w = Math.min(500, g.measureText(txt).width + 70);
+  const x0 = (512 - w) / 2;
+  g.fillStyle = 'rgba(8,10,16,0.72)'; g.beginPath(); g.roundRect ? g.roundRect(x0, 14, w, 78, 20) : g.rect(x0, 14, w, 78); g.fill();
+  g.fillStyle = color || '#ff3355'; g.beginPath(); g.arc(x0 + 32, 53, 12, 0, Math.PI * 2); g.fill();
+  g.fillStyle = '#fff'; g.textBaseline = 'middle'; g.fillText(txt, x0 + 54, 55);
+  const t = new THREE.CanvasTexture(c); t.colorSpace = THREE.SRGBColorSpace;
+  const sp = new THREE.Sprite(new THREE.SpriteMaterial({ map: t, transparent: true, depthWrite: false, toneMapped: false }));
+  sp.scale.set(2.6, 0.57, 1); sp.position.set(0, 2.15, 0); sp.renderOrder = 10;
+  return sp;
+}

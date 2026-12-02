@@ -16,6 +16,8 @@ export class Net {
     this.states = new Map();  // id -> {s, t}
     this.handlers = {};
     this.active = false;
+    // senkron başlangıç / bitiş sırası
+    this.grid = []; this.loaded = new Set(); this.goSent = false; this.goReceived = false; this.order = []; this.goTimer = 0; this.ping = 0;
   }
 
   static available() { return typeof window.Peer === 'function'; }
@@ -62,6 +64,7 @@ export class Net {
     if (!this.players.has(id)) return;
     const p = this.players.get(id);
     this.players.delete(id); this.conns.delete(id); this.states.delete(id);
+    if (this.inRace && !this.goSent && this.grid.every(g => this.loaded.has(g) || !this.players.has(g))) setTimeout(() => this.sendGo(), 0);
     this.emit('chat', { sys: true, text: `${p.name} ayrıldı.` });
     this.broadcast({ t: 'chat', sys: true, text: `${p.name} ayrıldı.` });
     this.broadcastLobby();
@@ -104,11 +107,44 @@ export class Net {
       }
       case 'finish': {
         this.emit('finish', { id, ...msg });
-        this.broadcast({ t: 'finish', id, time: msg.time, best: msg.best, score: msg.score }, id);
+        this.broadcast({ t: 'finish', id, time: msg.time, best: msg.best, score: msg.score, dnf: !!msg.dnf }, id);
+        if (!msg.dnf) this.addOrder(id);
         break;
       }
-      case 'ping': conn.send({ t: 'pong', ts: msg.ts }); break;
+      case 'ping': conn.send({ t: 'pong', ts: msg.ts, hn: Date.now() }); break;
+      case 'loaded': this.markLoaded(id); break;
     }
+  }
+
+  // ---- senkron başlangıç: herkes yüklenince host aynı anda "go" yollar
+  resetRaceSync(grid) {
+    this.grid = grid.slice(); this.loaded = new Set(); this.goSent = false; this.goReceived = false; this.order = [];
+    clearTimeout(this.goTimer);
+    if (this.isHost) this.goTimer = setTimeout(() => this.sendGo(), 25000); // yavaş yükleyen beklenmez
+  }
+  markLoaded(id) {
+    if (!this.isHost) return;
+    this.loaded.add(id);
+    this.emit('loadinfo', { n: this.loaded.size, of: this.grid.length });
+    this.broadcast({ t: 'loadinfo', n: this.loaded.size, of: this.grid.length });
+    if (this.grid.every(g => this.loaded.has(g) || !this.players.has(g))) this.sendGo();
+  }
+  sendGo() {
+    if (!this.isHost || this.goSent || !this.inRace) return;
+    this.goSent = true; clearTimeout(this.goTimer);
+    const at = Date.now() + 1500; // herkes kendi saatinde aynı anda başlasın
+    this.broadcast({ t: 'go', at });
+    this.goReceived = true; this.goAt = at; this.emit('go', { at, off: 0 });
+  }
+  sendLoaded() {
+    if (this.isHost) this.markLoaded(this.myId);
+    else if (this.hostConn && this.hostConn.open) this.hostConn.send({ t: 'loaded' });
+  }
+  addOrder(id) {
+    if (!this.isHost || this.order.includes(id)) return;
+    this.order.push(id);
+    this.broadcast({ t: 'order', order: this.order });
+    this.emit('order', this.order.slice());
   }
 
   broadcast(msg, except) {
@@ -133,7 +169,7 @@ export class Net {
       const timer = setTimeout(() => { if (!done) { done = true; peer.destroy(); reject(new Error('Bağlantı zaman aşımına uğradı.')); } }, 30000);
       peer.on('open', (id) => {
         this.peer = peer; this.myId = id; this.isHost = false; this.code = code;
-        const conn = peer.connect(PREFIX + code, { reliable: true });
+        const conn = peer.connect(PREFIX + code, { reliable: true, serialization: 'json' });
         this.hostConn = conn;
         conn.on('open', () => conn.send({ t: 'hello', name: me.name, carId: me.carId, look: me.look }));
         conn.on('data', (msg) => {
@@ -157,7 +193,10 @@ export class Net {
         this.lobby = msg.lobby; this.hostId = msg.hostId;
         this.emit('lobby', msg); break;
       case 'chat': this.emit('chat', msg); break;
-      case 'start': this.emit('start', msg); break;
+      case 'start': this.resetRaceSync(msg.grid || []); this.emit('start', msg); break;
+      case 'go': if (!this.goReceived) { this.goReceived = true; this.goAt = msg.at; this.emit('go', { at: msg.at, off: this.clockOff || 0, lat: Math.min(0.4, (this.ping || 0) / 2000) }); } break;
+      case 'loadinfo': this.emit('loadinfo', { n: msg.n, of: msg.of }); break;
+      case 'order': if (Array.isArray(msg.order)) { this.order = msg.order.slice(0, 8); this.emit('order', this.order.slice()); } break;
       case 'states': {
         const now = performance.now();
         for (const id in msg.s) if (id !== this.myId) this.states.set(id, { s: msg.s[id], t: now });
@@ -165,7 +204,12 @@ export class Net {
       }
       case 'finish': this.emit('finish', msg); break;
       case 'tolobby': this.emit('tolobby', msg); break;
-      case 'pong': this.ping = performance.now() - msg.ts; break;
+      case 'pong': {
+        // RTT + saat farkı (NTP benzeri): en düşük gecikmeli örneğe güven
+        const rtt = performance.now() - msg.ts; this.ping = rtt;
+        if (typeof msg.hn === 'number' && (this.bestRtt == null || rtt <= this.bestRtt * 1.3)) { this.bestRtt = Math.min(this.bestRtt ?? rtt, rtt); this.clockOff = msg.hn + rtt / 2 - Date.now(); }
+        break;
+      }
     }
   }
 
@@ -185,9 +229,10 @@ export class Net {
     const msg = { t: 'start', lobby: this.lobby, grid, players: [...this.players.values()] };
     this.inRace = true;
     this.states.clear();
+    this.resetRaceSync(grid);
     this.broadcast(msg); this.emit('start', msg);
   }
-  backToLobby() { if (!this.isHost) return; this.inRace = false; this.broadcast({ t: 'tolobby' }); this.emit('tolobby', {}); this.broadcastLobby(); }
+  backToLobby() { if (!this.isHost) return; this.inRace = false; clearTimeout(this.goTimer); this.broadcast({ t: 'tolobby' }); this.emit('tolobby', {}); this.broadcastLobby(); }
   sendState(s) {
     if (this.isHost) {
       this.states.set(this.myId, { s, t: performance.now() });
@@ -197,7 +242,7 @@ export class Net {
     } else if (this.hostConn && this.hostConn.open) this.hostConn.send({ t: 'state', s });
   }
   sendFinish(data) {
-    if (this.isHost) { this.emit('finish', { id: this.myId, ...data }); this.broadcast({ t: 'finish', id: this.myId, ...data }); }
+    if (this.isHost) { this.emit('finish', { id: this.myId, ...data }); this.broadcast({ t: 'finish', id: this.myId, ...data }); if (!data.dnf) this.addOrder(this.myId); }
     else if (this.hostConn) this.hostConn.send({ t: 'finish', ...data });
   }
   pingHost() { if (!this.isHost && this.hostConn && this.hostConn.open) this.hostConn.send({ t: 'ping', ts: performance.now() }); }
@@ -238,6 +283,7 @@ export class RoomNet {
     this.startE = 0; this.lastStartE = 0; this.seenFin = new Set();
     this.me = null; this.lastSig = ''; this.hostId = null; this.ping = 0;
     this._unsub = null;
+    this.grid = []; this.goSent = false; this.goReceived = false; this.order = []; this.goTimer = 0; this.lastLoadN = -1; this.ordSig = '';
   }
   static available() { return true; }
   on(t, fn) { this.handlers[t] = fn; }
@@ -344,7 +390,7 @@ export class RoomNet {
       }
       // bitiş
       const fin = p.presence.fin;
-      if (fin && !p.sameTab && fin.e === this.lastStartE && !this.seenFin.has(id + ':' + fin.e)) { this.seenFin.add(id + ':' + fin.e); this.emit('finish', { id, time: fin.time, best: fin.best, score: fin.score }); }
+      if (fin && !p.sameTab && fin.e === this.lastStartE && !this.seenFin.has(id + ':' + fin.e)) { this.seenFin.add(id + ':' + fin.e); this.emit('finish', { id, time: fin.time, best: fin.best, score: fin.score, dnf: !!fin.dnf }); if (this.isHost && !fin.dnf) this.addOrder(id); }
     }
     for (const id of [...this.states.keys()]) if (!players.has(id)) this.states.delete(id);
     this.players = players;
@@ -353,8 +399,20 @@ export class RoomNet {
       if (!this.isHost) {
         if (host.presence.lobby) this.lobby = { ...this.lobby, ...host.presence.lobby };
         const st = host.presence.start;
-        if (st && st.e && st.e !== this.lastStartE) { this.lastStartE = st.e; this.inRace = true; this.seenFin.clear(); this.emit('start', { lobby: st.lobby, grid: st.grid, players: [...players.values()] }); }
+        if (st && st.e && st.e !== this.lastStartE) { this.lastStartE = st.e; this.inRace = true; this.seenFin.clear(); this.grid = st.grid || []; this.goReceived = false; this.order = []; this.emit('start', { lobby: st.lobby, grid: st.grid, players: [...players.values()] }); }
         if (!st && this.inRace) { this.inRace = false; this.emit('tolobby', {}); }
+        // senkron başlangıç ve bitiş sırası (host'un presence'ından)
+        if (this.inRace && host.presence.go === this.lastStartE && !this.goReceived) { this.goReceived = true; this.goAt = host.presence.goAt; this.emit('go', { at: host.presence.goAt, off: 0 }); }
+        const li = host.presence.li;
+        if (this.inRace && li && li.e === this.lastStartE && li.n !== this.lastLoadN) { this.lastLoadN = li.n; this.emit('loadinfo', { n: li.n, of: li.of }); }
+        const ord = host.presence.ord;
+        if (ord && ord.e === this.lastStartE && Array.isArray(ord.ids)) { const sig = ord.ids.join(','); if (sig !== this.ordSig) { this.ordSig = sig; this.order = ord.ids.slice(0, 8); this.emit('order', this.order.slice()); } }
+      } else if (this.inRace) {
+        // host: kim yükledi?
+        let n = 0; for (const p of peers) { if (p.presence && p.presence.ld === this.lastStartE && this.grid.includes(p.sameTab ? this.myId : p.peer)) n++; }
+        const alive = this.grid.filter(g => players.has(g)).length;
+        if (n !== this.lastLoadN) { this.lastLoadN = n; this.pub({ li: { e: this.lastStartE, n, of: alive } }); this.emit('loadinfo', { n, of: alive }); }
+        if (n >= alive && alive > 0) this.sendGo();
       }
     }
     const sig = JSON.stringify([...players.values()].map(p => [p.id, p.name, p.carId, p.ready, p.host])) + JSON.stringify(this.lobby);
@@ -369,18 +427,34 @@ export class RoomNet {
   }
   updateMe(data) { Object.assign(this.me, data); this.pub({ p: this.myP() }); setTimeout(() => this.refresh(), 0); }
   setLobby(data) { if (!this.isHost) return; Object.assign(this.lobby, data); this.pub({ lobby: this.lobby }); setTimeout(() => this.refresh(), 0); this.advertise(); }
+  sendLoaded() { this.pub({ ld: this.lastStartE }); setTimeout(() => this.refresh(), 0); }
+  sendGo() {
+    if (!this.isHost || this.goSent || !this.inRace) return;
+    this.goSent = true; clearTimeout(this.goTimer);
+    const at = Date.now() + 1500;
+    this.pub({ go: this.lastStartE, goAt: at });
+    this.goReceived = true; this.goAt = at; this.emit('go', { at, off: 0 });
+  }
+  addOrder(id) {
+    if (!this.isHost || this.order.includes(id)) return;
+    this.order.push(id);
+    this.pub({ ord: { e: this.lastStartE, ids: this.order.slice(0, 8) } });
+    this.emit('order', this.order.slice());
+  }
   startRace() {
     if (!this.isHost) return;
     const grid = [...this.players.keys()];
     const e = Date.now();
     this.lastStartE = e; this.inRace = true; this.states.clear(); this.seenFin.clear();
-    this.pub({ start: { e, lobby: this.lobby, grid }, fin: null });
+    this.grid = grid; this.goSent = false; this.goReceived = false; this.order = []; this.lastLoadN = -1;
+    clearTimeout(this.goTimer); this.goTimer = setTimeout(() => this.sendGo(), 25000);
+    this.pub({ start: { e, lobby: this.lobby, grid }, fin: null, go: null, ord: null, li: null, ld: null });
     this.advertise();
     this.emit('start', { lobby: this.lobby, grid, players: [...this.players.values()] });
   }
-  backToLobby() { if (!this.isHost) return; this.inRace = false; this.pub({ start: null, s: null, fin: null }); this.advertise(); this.emit('tolobby', {}); }
+  backToLobby() { if (!this.isHost) return; this.inRace = false; clearTimeout(this.goTimer); this.pub({ start: null, s: null, fin: null, go: null, ord: null, li: null }); this.advertise(); this.emit('tolobby', {}); }
   sendState(s) { this.pub({ s }); }
-  sendFinish(data) { this.pub({ fin: { e: this.lastStartE, time: data.time, best: data.best, score: data.score } }); if (this.isHost) this.emit('finish', { id: this.myId, ...data }); }
+  sendFinish(data) { this.pub({ fin: { e: this.lastStartE, time: data.time, best: data.best, score: data.score, dnf: !!data.dnf } }); if (this.isHost) { this.emit('finish', { id: this.myId, ...data }); if (!data.dnf) this.addOrder(this.myId); } }
   pingHost() {}
   leave() {
     this.active = false;

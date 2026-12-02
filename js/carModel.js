@@ -317,7 +317,7 @@ function loftBody(BF) {
   g.setIndex([...idx[0], ...idx[1]]);
   g.addGroup(0, idx[0].length, 0);
   g.addGroup(idx[0].length, idx[1].length, 1);
-  g.computeVertexNormals();
+  safeNormals(g);
   return g;
 }
 
@@ -391,7 +391,7 @@ function loftCabin(car, BF) {
   g.setIndex([...idx[0], ...idx[1], ...idx[2]]);
   let o = 0;
   for (let m = 0; m < 3; m++) { g.addGroup(o, idx[m].length, m); o += idx[m].length; }
-  g.computeVertexNormals();
+  safeNormals(g);
   return { geo: g, beltF, beltR, yRoof, roofW };
 }
 
@@ -801,7 +801,7 @@ export function buildCar(car, cs, opts = {}) {
         pos.setXYZ(i, x + ix / il * k, y - k * 0.25 + iy, z + iz / il * k);
         moved++;
       }
-      if (moved) { pos.needsUpdate = true; g.computeVertexNormals(); }
+      if (moved) { pos.needsUpdate = true; safeNormals(g); }
       this.damageLevel = Math.min(1, this.damageLevel + (strength - 3.5) * 0.007);
     },
     setBrake(b) { tail.emissiveIntensity = b > 0.1 ? 4.5 : (this.lightsOn ? 1.6 : 0.6); },
@@ -1270,7 +1270,7 @@ function buildCarGLB(car, cs, opts = {}, kit) {
           pos.setXYZ(i, x + ix / il * k / sx, y - k * 0.25 / sy, z + iz / il * k / sz);
           moved++;
         }
-        if (moved) { pos.needsUpdate = true; g.computeVertexNormals(); }
+        if (moved) { pos.needsUpdate = true; safeNormals(g); }
       }
       this.damageLevel = Math.min(1, this.damageLevel + (strength - 3.5) * 0.007);
     },
@@ -1299,4 +1299,19 @@ function buildCarGLB(car, cs, opts = {}, kit) {
     },
   };
   return api;
+}
+
+// hasar sonrası normaller: ezilen (dejenere) üçgenler sıfır normal üretir → GPU'da normalize(0) = NaN.
+// Orijinal normali sakla, yeniden hesapla, bozuk olanları orijinaliyle değiştir.
+function safeNormals(g) {
+  const n0 = g.attributes.normal;
+  if (n0 && !g.userData.n0) g.userData.n0 = n0.clone();
+  g.computeVertexNormals();
+  const n = g.attributes.normal, o = g.userData.n0;
+  if (!n) return;
+  for (let i = 0; i < n.count; i++) {
+    const x = n.getX(i), y = n.getY(i), z = n.getZ(i), L = x * x + y * y + z * z;
+    if (!(L > 1e-6) || !isFinite(L)) { if (o) n.setXYZ(i, o.getX(i), o.getY(i), o.getZ(i)); else n.setXYZ(i, 0, 1, 0); }
+  }
+  n.needsUpdate = true;
 }

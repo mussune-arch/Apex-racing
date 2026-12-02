@@ -14,9 +14,10 @@ import { Music } from './music.js';
 import { loadCarKits, carKit } from './carKit.js';
 import { fmtTime } from './hud.js';
 import { clearHits, hit, bindTouch } from './input.js';
+import { Accounts } from './account.js';
 import {
   CARS, PARTS, PART_ORDER, TUNE, TRACKS, MODES, PAINT_PRESETS, FINISHES, RIMS,
-  loadSave, writeSave, carById, trackById, computeSpec, ratingOf, defaultTune,
+  loadSave, writeSave, setSaveSlot, carById, trackById, computeSpec, ratingOf, defaultTune,
   CAREER, careerEvent, medalCount, levelOf, MEDAL, TUNE_PRESETS, torqueShape, ACHIEVEMENTS, applyKitDims,
 } from './data.js';
 
@@ -46,7 +47,11 @@ class App {
     // davet linki: ...#lobi=KOD → açılışta lobiye otomatik katıl (kendi sunucunda barındırılan sürüm)
     const hm = /lobi=([A-Za-z2-9]{5})/.exec(location.hash || '');
     this.autoJoin = hm ? hm[1].toUpperCase() : null;
+    // hesap: giriş yapılmışsa ilerleme o hesaptan yüklenir
+    this.acc = new Accounts();
+    setSaveSlot(this.acc.slot());
     this.save = loadSave();
+    if (this.acc.user) { this.save.name = this.acc.name; }
     this.gfx = new Graphics($('gl'));
     this.gfx.apply(this.save.settings);
     this.showroom = new Showroom(this.gfx);
@@ -85,7 +90,10 @@ class App {
     $('mPrev').addEventListener('click', () => this.cycleCar(-1));
     $('mNext').addEventListener('click', () => this.cycleCar(1));
     $('mName').value = this.save.name;
-    $('mName').addEventListener('change', () => { this.save.name = $('mName').value.trim().slice(0, 16) || this.save.name; $('mName').value = this.save.name; this.persist(); });
+    $('mName').addEventListener('change', () => { if (this.acc.user) { $('mName').value = this.save.name; return; } this.save.name = $('mName').value.trim().slice(0, 16) || this.save.name; $('mName').value = this.save.name; this.persist(); });
+    $('mAcct').addEventListener('click', () => this.openAccount());
+    $('acct').addEventListener('click', (e) => { if (e.target === $('acct')) this.closeAccount(); });
+    this.renderAcctChip();
     $('startRace').addEventListener('click', () => this.startGame({ ...this.raceCfg }));
     for (const b of $('gTabs').querySelectorAll('button')) b.addEventListener('click', () => { this.garageTab = b.dataset.tab; this.renderGarage(); });
     $('pResume').addEventListener('click', () => this.togglePause(false));
@@ -153,6 +161,101 @@ class App {
   }
 
   // ------------------------------------------------------------
+  // ------------------------------------------------------------
+  //  HESAP
+  // ------------------------------------------------------------
+  renderAcctChip() {
+    const u = this.acc.user, b = $('mAcct');
+    b.textContent = u ? '👤 HESABIM' : 'GİRİŞ / KAYIT';
+    b.classList.toggle('in', !!u);
+    $('mName').readOnly = !!u;
+    $('mName').title = u ? 'Hesap adı (hesap ekranından değiştirilemez)' : 'Pilot adı';
+  }
+  // ilerlemeyi aktif hesaba (ya da misafire) göre yeniden yükle
+  switchSave() {
+    setSaveSlot(this.acc.slot());
+    this.save = loadSave();
+    if (this.acc.user) { this.save.name = this.acc.name; }
+    this.persist();
+    this.gfx.apply(this.save.settings);
+    this.music.vol = this.save.settings.music;
+    setVolumes(this.save.settings);
+    $('mName').value = this.save.name;
+    this.preview = null;
+    this.refreshShowroom();
+    this.renderMenu();
+    this.renderAcctChip();
+  }
+  closeAccount() { $('acct').classList.add('hidden'); }
+  openAccount(tab) {
+    const box = $('acctBox'); box.innerHTML = '';
+    $('acct').classList.remove('hidden');
+    const u = this.acc.user;
+    const msg = h('div', { class: 'acct-msg' });
+    const say = (t, bad) => { msg.textContent = t; msg.className = 'acct-msg ' + (bad ? 'bad' : 'good'); };
+    const field = (label, type, ph) => { const i = h('input', { class: 'acct-in', type, placeholder: ph || '', autocomplete: type === 'password' ? 'current-password' : 'username', spellcheck: 'false' }); return [h('label', { class: 'acct-l' }, label, i), i]; };
+    const busy = async (btn, fn) => { btn.disabled = true; try { await fn(); } catch (e) { say(e.message || String(e), true); sfx('error'); } btn.disabled = false; };
+    box.append(h('button', { class: 'acct-x', onclick: () => this.closeAccount(), 'aria-label': 'Kapat' }, '✕'));
+    if (u) {
+      const S = this.save, L = levelOf(S.xp || 0);
+      box.append(h('h2', {}, 'HESABIM'),
+        h('div', { class: 'acct-head' }, h('div', { class: 'avatar' }, u.name.charAt(0).toLocaleUpperCase('tr-TR')), h('div', {}, h('b', {}, u.name), h('small', { class: 'muted' }, 'Üyelik: ' + new Date(u.created).toLocaleDateString('tr-TR')))),
+        h('div', { class: 'acct-stats' },
+          h('div', {}, h('span', {}, 'SEVİYE'), h('b', {}, String(L.lvl))), h('div', {}, h('span', {}, 'KREDİ'), h('b', {}, money(S.money))),
+          h('div', {}, h('span', {}, 'YARIŞ'), h('b', {}, String(S.stats.races))), h('div', {}, h('span', {}, 'GALİBİYET'), h('b', {}, String(S.stats.wins))),
+          h('div', {}, h('span', {}, 'ARAÇ'), h('b', {}, String(CARS.filter(c => S.ownedCars[c.id]).length))), h('div', {}, h('span', {}, 'MADALYA'), h('b', {}, String(medalCount(S))))),
+        h('p', { class: 'muted acct-note' }, 'İlerlemen otomatik olarak bu hesaba kaydediliyor. Başka bir bilgisayarda ya da tarayıcıda oynamak için taşıma kodu oluştur, orada “Kod ile getir” ile aynı şifreyle aç.'));
+      const codeBox = h('textarea', { class: 'acct-code hidden', readonly: true, rows: 4 });
+      const bCode = h('button', { class: 'cta', onclick: () => busy(bCode, async () => { codeBox.value = await this.acc.exportCode(); codeBox.classList.remove('hidden'); codeBox.select(); try { await navigator.clipboard.writeText(codeBox.value); say('Taşıma kodu kopyalandı. Diğer cihazda “Kod ile getir”e yapıştır.'); } catch (e) { say('Kodu seçip kopyala.'); } sfx('buy'); }) }, '⇪ TAŞIMA KODU OLUŞTUR');
+      const [lOld, iOld] = field('Mevcut şifre', 'password'), [lNew, iNew] = field('Yeni şifre', 'password');
+      const passWrap = h('div', { class: 'acct-sub hidden' }, lOld, lNew, h('button', { class: 'cta alt', onclick: (e) => busy(e.currentTarget, async () => { await this.acc.changePass(iOld.value, iNew.value); iOld.value = iNew.value = ''; say('Şifre değiştirildi.'); passWrap.classList.add('hidden'); }) }, 'ŞİFREYİ KAYDET'));
+      const [lDel, iDel] = field('Silmek için şifren', 'password');
+      const delWrap = h('div', { class: 'acct-sub hidden' }, h('p', { class: 'muted' }, 'Hesap ve bu hesaptaki tüm ilerleme bu cihazdan silinir. Geri alınamaz.'), lDel, h('button', { class: 'cta danger', onclick: (e) => busy(e.currentTarget, async () => { await this.acc.remove(iDel.value); this.switchSave(); toast('Hesap silindi', 'bad'); this.openAccount(); }) }, 'HESABI KALICI OLARAK SİL'));
+      box.append(bCode, codeBox,
+        h('div', { class: 'row gap acct-row' },
+          h('button', { class: 'cta alt', onclick: () => { passWrap.classList.toggle('hidden'); delWrap.classList.add('hidden'); } }, 'ŞİFRE DEĞİŞTİR'),
+          h('button', { class: 'cta alt', onclick: () => { this.acc.logout(); this.switchSave(); sfx('back'); toast('Çıkış yapıldı — misafir olarak oynuyorsun'); this.openAccount(); } }, 'ÇIKIŞ YAP')),
+        passWrap,
+        h('button', { class: 'acct-link', onclick: () => { delWrap.classList.toggle('hidden'); passWrap.classList.add('hidden'); } }, 'Hesabı sil'), delWrap, msg);
+      return;
+    }
+    tab = tab || (this.acc.list().length ? 'login' : 'register');
+    const tabs = h('div', { class: 'acct-tabs' });
+    for (const [k, n] of [['login', 'GİRİŞ YAP'], ['register', 'KAYIT OL'], ['import', 'KOD İLE GETİR']]) tabs.append(h('button', { class: tab === k ? 'on' : '', onclick: () => { sfx('click'); this.openAccount(k); } }, n));
+    box.append(h('h2', {}, 'HESAP'), tabs);
+    if (tab === 'login') {
+      const [lN, iN] = field('Kullanıcı adı', 'text'), [lP, iP] = field('Şifre', 'password');
+      const known = this.acc.list();
+      if (known.length) box.append(h('div', { class: 'acct-known' }, h('small', { class: 'muted' }, 'Bu cihazdaki hesaplar:'), ...known.map(k => h('button', { class: 'mini', onclick: () => { iN.value = k.name; iP.focus(); } }, k.name))));
+      const go = h('button', { class: 'cta', onclick: () => busy(go, async () => { const uu = await this.acc.login(iN.value, iP.value); this.switchSave(); sfx('levelup'); toast(`Hoş geldin, ${uu.name}!`, 'good'); this.closeAccount(); }) }, 'GİRİŞ YAP');
+      iP.addEventListener('keydown', (e) => { if (e.key === 'Enter') go.click(); });
+      box.append(lN, lP, go, msg);
+      (known.length === 1 ? (iN.value = known[0].name, iP) : iN).focus();
+    } else if (tab === 'register') {
+      const [lN, iN] = field('Kullanıcı adı (3–16)', 'text'), [lP, iP] = field('Şifre (en az 4)', 'password'), [lP2, iP2] = field('Şifre tekrar', 'password');
+      iN.value = /^Pilot\d+$/.test(this.save.name) ? '' : this.save.name;
+      const guest = this.acc.guestSave();
+      const hasProg = guest && ((guest.stats && guest.stats.races > 0) || (guest.xp || 0) > 0 || Object.keys(guest.ownedCars || {}).length > 1);
+      const imp = h('input', { type: 'checkbox', checked: true });
+      const go = h('button', { class: 'cta', onclick: () => busy(go, async () => {
+        if (iP.value !== iP2.value) throw new Error('Şifreler aynı değil.');
+        const uu = await this.acc.register(iN.value, iP.value, hasProg && imp.checked ? this.save : null);
+        this.switchSave(); sfx('levelup'); toast(`Hesap oluşturuldu: ${uu.name}`, 'good'); this.closeAccount();
+      }) }, 'HESAP OLUŞTUR');
+      iP2.addEventListener('keydown', (e) => { if (e.key === 'Enter') go.click(); });
+      box.append(lN, lP, lP2);
+      if (hasProg) box.append(h('label', { class: 'acct-check' }, imp, ' Şu anki misafir ilerlememi (kredi, araçlar, kariyer) bu hesaba aktar'));
+      box.append(go, h('p', { class: 'muted acct-note' }, 'Hesaplar bu tarayıcıda saklanır; şifren düz metin olarak tutulmaz. Başka cihaza geçerken “Hesabım → Taşıma kodu” kullan.'), msg);
+      iN.focus();
+    } else {
+      const code = h('textarea', { class: 'acct-code', rows: 4, placeholder: 'APX1.… ile başlayan taşıma kodunu yapıştır' });
+      const [lP, iP] = field('Hesabın şifresi', 'password');
+      const go = h('button', { class: 'cta', onclick: () => busy(go, async () => { const r = await this.acc.importCode(code.value, iP.value); this.switchSave(); sfx('levelup'); toast(`${r.name} hesabı ${r.replaced ? 'güncellendi' : 'bu cihaza getirildi'}`, 'good'); this.closeAccount(); }) }, 'HESABI GETİR');
+      box.append(code, lP, go, msg);
+      code.focus();
+    }
+  }
+
   renderMenu() {
     const car = carById(this.save.selected);
     const spec = computeSpec(car, this.save.cars[car.id]);
@@ -671,6 +774,22 @@ class App {
       try {
         if (this.game) this.endGame();
         this.game = new Game(this, cfg);
+        // tüm shader'ları yükleme ekranındayken derle: yarışta ilk kez görünen nesneler (uzak sahne, efektler) takılma yapmasın
+        try {
+          const t0 = performance.now(), hidden = [];
+          // gizli nesneleri (egzoz alevi, far huzmesi, hasar parçaları…) de derle; ışıklara dokunma
+          this.game.scene.traverse(o => { if (!o.visible && !o.isLight && !o.isCamera) { hidden.push(o); o.visible = true; } });
+          this.gfx.renderer.compile(this.game.scene, this.game.camera);
+          for (const o of hidden) o.visible = false;
+          this.game.compileMs = performance.now() - t0;
+        } catch (e) { console.warn('ön derleme', e); }
+        // çok oyunculu: yüklendiğimizi host'a bildir; "go" çoktan geldiyse hemen geri sayıma geç
+        if (cfg.mp && cfg.mp.net) {
+          const net = cfg.mp.net;
+          if (net.order && net.order.length) this.game.setOrder(net.order);
+          try { net.sendLoaded(); } catch (e) { /* */ }
+          if (net.goReceived) this.game.mpGo({ at: net.goAt, off: net.clockOff || 0 });
+        }
         this.resultsShown = false;
         this.resultsGame = null;
       } catch (e) {
@@ -759,11 +878,15 @@ class App {
     if (mode === 'time') {
       body.innerHTML = `<table class="restable"><tr><th>EN İYİ TUR</th><th>REKOR</th><th>TOPLAM SÜRE</th></tr><tr class="me"><td class="p">${fmtTime(P.best)}</td><td>${fmtTime(this.save.best[game.cfg.trackId])}</td><td>${fmtTime(P.finishTime)}</td></tr></table>`;
     } else {
+      const lead = st[0];
       const rows = st.map((e, i) => {
-        const t = mode === 'drift' ? e.score.toLocaleString('tr-TR') + ' puan' : e.finished ? fmtTime(e.time) : (e.r.remote ? 'yarışta…' : 'DNF / yarışta');
+        let t;
+        if (mode === 'drift') t = e.score.toLocaleString('tr-TR') + ' puan';
+        else if (game.net) t = e.dnf ? 'DNF' : !e.finished ? 'yarışta…' : i === 0 ? '🏆 ' + fmtTime(e.time) : (lead && lead.finished && !lead.dnf ? '+' + Math.max(0, e.time - lead.time).toFixed(2) + ' sn' : fmtTime(e.time));
+        else t = e.finished ? fmtTime(e.time) : (e.r.remote ? 'yarışta…' : 'DNF / yarışta');
         return `<tr class="${e.me ? 'me' : ''}"><td class="p">${i + 1}</td><td><span style="display:inline-block;width:10px;height:10px;border-radius:3px;background:${e.color};margin-right:8px"></span>${esc(e.name)}</td><td class="muted">${esc(e.car)}</td><td>${t}</td><td class="muted">${mode === 'drift' ? '' : fmtTime(e.best)}</td></tr>`;
       }).join('');
-      body.innerHTML = `<table class="restable"><tr><th>#</th><th>PİLOT</th><th>ARAÇ</th><th>${mode === 'drift' ? 'PUAN' : 'SÜRE'}</th><th>${mode === 'drift' ? '' : 'EN İYİ TUR'}</th></tr>${rows}</table>`;
+      body.innerHTML = `<table class="restable"><tr><th>#</th><th>PİLOT</th><th>ARAÇ</th><th>${mode === 'drift' ? 'PUAN' : game.net ? 'FARK' : 'SÜRE'}</th><th>${mode === 'drift' ? '' : 'EN İYİ TUR'}</th></tr>${rows}</table>`;
     }
     if (game.cfg.career) {
       const md = this.lastMedal;
@@ -772,7 +895,10 @@ class App {
     body.innerHTML += `<div class="reward">KAZANÇ${game.drift.total > 0 ? ` <span class="muted">(drift bonusu dahil, ${Math.round(game.drift.total).toLocaleString('tr-TR')} puan)</span>` : ''}<b>+${money(reward)}</b></div>`;
     const btns = $('rBtns'); btns.innerHTML = '';
     if (game.net) {
-      if (game.net.isHost) btns.append(h('button', { class: 'cta', onclick: () => this.net.backToLobby() }, 'LOBİYE DÖN'));
+      if (game.net.isHost) {
+        btns.append(h('button', { class: 'cta', onclick: () => { sfx('go'); this.net.startRace(); } }, '↻ TEKRAR YARIŞ'));
+        btns.append(h('button', { class: 'cta alt', onclick: () => this.net.backToLobby() }, 'LOBİYE DÖN'));
+      }
       else btns.append(h('span', { class: 'muted' }, 'Host\'un lobiye dönmesi bekleniyor…'));
       btns.append(h('button', { class: 'cta alt', onclick: () => { this.endGame(); this.leaveMp(); this.go('menu'); } }, 'AYRIL'));
       btns.append(h('button', { class: 'cta alt', onclick: () => { if (game.startReplay()) $('results').classList.add('hidden'); } }, '▶ REPLAY'));
@@ -866,6 +992,9 @@ class App {
       this.startGame({ mode: L.mode, trackId: L.track, laps: L.laps, tod: L.tod, weather: L.weather, opponents: 0, mp: { net, grid: msg.grid, players: msg.players } });
     });
     net.on('finish', (msg) => { if (this.game && msg.id !== net.myId) this.game.remoteFinish(msg); });
+    net.on('go', (m) => { if (this.game && this.game.net === net) this.game.mpGo(m || {}); });
+    net.on('loadinfo', (m) => { if (this.game) this.game.loadInfo = m; });
+    net.on('order', (ids) => { if (this.game && this.game.net === net) this.game.setOrder(ids); });
     net.on('tolobby', () => { this.endGame(); this.go('mp'); });
     net.on('closed', (t) => { toast(t, 'bad'); this.endGame(); this.leaveMp(); this.go('mp'); });
     net.on('error', (t) => toast(t, 'bad'));
@@ -910,6 +1039,7 @@ class App {
       $('mpStatus').textContent = '';
       this.renderMp();
       this.pingT = setInterval(() => net.pingHost(), 2000);
+      for (let k = 1; k <= 5; k++) setTimeout(() => net.pingHost(), k * 300); // saat senkronu için hızlı ilk ölçümler
     } catch (e) {
       try { net.leave(); } catch (_) { /* */ }
       const m = (e && e.message) || '';

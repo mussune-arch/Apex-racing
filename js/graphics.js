@@ -235,6 +235,17 @@ export function surfacePatch(material, o = {}) {
 }
 
 // ------------------------------------------------------------
+const SanitizeShader = {
+  uniforms: { tDiffuse: { value: null } },
+  vertexShader: `varying vec2 vUv; void main(){ vUv = uv; gl_Position = projectionMatrix * modelViewMatrix * vec4(position, 1.0); }`,
+  fragmentShader: `uniform sampler2D tDiffuse; varying vec2 vUv;
+    void main(){
+      vec4 c = texture2D(tDiffuse, vUv);
+      if (any(isnan(c)) || any(isinf(c))) c = vec4(0.0, 0.0, 0.0, 1.0);
+      gl_FragColor = vec4(clamp(c.rgb, 0.0, 64.0), c.a);
+    }`,
+};
+
 export class Graphics {
   constructor(canvas) {
     const r = this.renderer = new THREE.WebGLRenderer({ canvas, antialias: true, powerPreference: 'high-performance', stencil: false });
@@ -265,21 +276,39 @@ export class Graphics {
     this.shadowSize = settings.rtx ? Math.max(q.shadow, 2048) : q.shadow;
     this.reflection.enabled = settings.rtx && settings.rtxReflections;
     this.reflection.scale = settings.quality === 'ultra' ? 0.6 : 0.45;
-    this.composer = null;
+    this.dropComposer();
+    this.resize();
+  }
+
+  // eski efekt zincirini GPU'dan temizle (önceden sızıyordu)
+  dropComposer() {
+    const c = this.composer; this.composer = null;
+    if (!c) return;
+    try { for (const p of c.passes) if (p !== this.final && p.dispose) p.dispose(); c.dispose && c.dispose(); } catch (e) { /* */ }
+    this.bloom = null; this.ao = null;
+  }
+
+  // dinamik çözünürlük: zinciri yeniden kurmadan yerinde boyutlandır (shader derlemesi yok → donma yok)
+  setDyn(nd) {
+    this.dyn = nd;
+    const S = this.settings, q = this.q;
+    const pr = Math.min(2, Math.min(window.devicePixelRatio || 1, 2) * q.pr * S.resScale * this.dyn);
+    this.renderer.setPixelRatio(pr);
     this.resize();
   }
 
   // dinamik çözünürlük: FPS'e göre piksel oranını ayarla
   adapt(dt) {
-    if (!this.settings || !this.settings.autoRes) { if (this.dyn !== 1) { this.dyn = 1; this.apply(this.settings); } return; }
+    if (!this.settings || !this.settings.autoRes) { if (this.dyn !== 1) this.setDyn(1); return; }
     this.ft = this.ft == null ? dt : this.ft * 0.95 + dt * 0.05;
     this.adT = (this.adT || 0) + dt;
-    if (this.adT < 2.5) return;
+    if (this.adT < 3) return;
     const fps = 1 / this.ft;
     let nd = this.dyn;
-    if (fps < 40 && this.dyn > 0.55) nd = Math.max(0.55, this.dyn - 0.12);
-    else if (fps > 57 && this.dyn < 1) nd = Math.min(1, this.dyn + 0.08);
-    if (nd !== this.dyn) { this.dyn = nd; this.adT = 0; this.apply(this.settings); }
+    // histerezis: düşürmek hızlı, artırmak yavaş (sürekli inip çıkmasın)
+    if (fps < 42 && this.dyn > 0.5) nd = Math.max(0.5, this.dyn - (fps < 25 ? 0.2 : 0.1));
+    else if (fps > 58 && this.dyn < 1 && this.adT > 8) nd = Math.min(1, this.dyn + 0.05);
+    if (nd !== this.dyn) { this.adT = 0; this.setDyn(nd); }
   }
 
   buildComposer() {
@@ -303,6 +332,8 @@ export class Graphics {
         this.ao = ao;
       } catch (e) { console.warn('GTAO kullanılamadı', e); }
     }
+    // NaN/Inf temizliği: tek bir bozuk piksel (ör. sıfır normal) bloom'la ekranı kaplayan siyah kareye dönüşmesin
+    c.addPass(new ShaderPass(SanitizeShader));
     if (s.bloom && q.bloom !== false) {
       this.bloom = new UnrealBloomPass(new THREE.Vector2(size.x / 2, size.y / 2), s.rtx ? 0.5 : 0.42, 0.55, 1.6);
       c.addPass(this.bloom);
@@ -315,7 +346,7 @@ export class Graphics {
   setView(scene, camera) {
     if (this.scene !== scene || this.camera !== camera) {
       this.scene = scene; this.camera = camera;
-      this.composer = null;
+      this.dropComposer();
     }
   }
 
@@ -325,7 +356,7 @@ export class Graphics {
     if (this.camera) { this.camera.aspect = w / h; this.camera.updateProjectionMatrix(); }
     const size = this.renderer.getDrawingBufferSize(new THREE.Vector2());
     this.reflection.setSize(size.x, size.y);
-    this.composer = null;
+    if (this.composer) { try { this.composer.setSize(size.x, size.y); } catch (e) { this.dropComposer(); } }
   }
 
   // dinamik küp yansıması (RTX)
@@ -358,7 +389,9 @@ export class Graphics {
 
   render(dt, fx = {}) {
     if (!this.scene || !this.camera) return;
-    if (fx.adapt) this.adapt(dt);
+    // gerçek kare süresi (oyunun dt'si 0.05'e kırpıldığı için düşük FPS'i göremiyordu)
+    const nowT = performance.now(), realDt = this._lastT ? Math.min(0.5, (nowT - this._lastT) / 1000) : dt; this._lastT = nowT;
+    if (fx.adapt) this.adapt(realDt);
     const u = this.final.uniforms;
     u.uTime.value += dt;
     this.reflection.uniforms.uTime.value = u.uTime.value;

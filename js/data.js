@@ -315,9 +315,13 @@ export const DEFAULT_SETTINGS = {
   camera: 0, units: 'kmh', damage: true, music: 0.5, mirror: true, autoRes: true,
 };
 
+// kayıt yuvası: giriş yapılmışsa ilerleme hesaba okunur/yazılır (account.js), yoksa misafir anahtarı
+let saveSlot = null;
+export function setSaveSlot(slot) { saveSlot = slot || null; }
 export function loadSave() {
   let s = null;
-  try { s = JSON.parse(localStorage.getItem(SAVE_KEY)); } catch (e) { s = null; }
+  if (saveSlot) { try { s = saveSlot.read(); } catch (e) { s = null; } }
+  else { try { s = JSON.parse(localStorage.getItem(SAVE_KEY)); } catch (e) { s = null; } }
   if (!s || typeof s !== 'object') s = {};
   s.money = typeof s.money === 'number' ? s.money : 20000;
   s.name = s.name || ('Pilot' + Math.floor(100 + Math.random() * 900));
@@ -347,6 +351,7 @@ export function loadSave() {
 }
 
 export function writeSave(s) {
+  if (saveSlot) { try { saveSlot.write(s); } catch (e) { /* */ } return; }
   try { localStorage.setItem(SAVE_KEY, JSON.stringify(s)); } catch (e) { /* depolama yok */ }
 }
 

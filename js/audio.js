@@ -49,6 +49,11 @@ class EngineSynth extends AudioWorkletProcessor {
     this.gSmooth = 0;
   }
   rand() { this.seed = (this.seed * 1664525 + 1013904223) >>> 0; return this.seed / 4294967296; }
+  reset() {
+    this.c1.fill(0); this.c2.fill(0); this.c3.fill(0); this.bankDelay.fill(0);
+    this.env[0] = this.env[1] = this.nenv[0] = this.nenv[1] = this.pop = 0;
+    this.lp1 = this.lp2 = this.lp3 = this.bl = this.bb = this.il = this.ib = this.dcx = this.dcy = 0;
+  }
   process(inputs, outputs, params) {
     const out = outputs[0][0];
     if (!out) return true;
@@ -85,9 +90,9 @@ class EngineSynth extends AudioWorkletProcessor {
         this.next++;
         if (lim && this.rand() < 0.6) continue;
         const jit = 1 + (this.rand() - 0.5) * (idle ? 0.35 : 0.14);
-        this.env[f.bank] += A * f.amp * jit;
-        this.nenv[f.bank] += An * (0.6 + this.rand() * 0.8);
-        if (overrun && tone >= 1 && this.rand() < 0.0032 * tone * (rn > 0.5 ? 1.5 : 0.6)) this.pop += 0.8 + this.rand();
+        this.env[f.bank] = Math.min(6, this.env[f.bank] + A * f.amp * jit);
+        this.nenv[f.bank] = Math.min(3, this.nenv[f.bank] + An * (0.6 + this.rand() * 0.8));
+        if (overrun && tone >= 1 && this.rand() < 0.0032 * tone * (rn > 0.5 ? 1.5 : 0.6)) this.pop = Math.min(3, this.pop + 0.8 + this.rand());
       }
       // uyarım: iki egzoz bankası
       const nz0 = this.rand() * 2 - 1, nz1 = this.rand() * 2 - 1;
@@ -120,7 +125,8 @@ class EngineSynth extends AudioWorkletProcessor {
       this.ib += ifr * ih; this.il += ifr * this.ib;
       y += this.ib * thr * rn * 0.06 * (0.6 + 0.4 * Math.sin(this.phase * 6.2832 * this.cyl));
       // DC kesici
-      const dcy = y - this.dcx + 0.995 * this.dcy; this.dcx = y; this.dcy = dcy;
+      let dcy = y - this.dcx + 0.995 * this.dcy; this.dcx = y; this.dcy = dcy;
+      if (!(dcy > -1e4 && dcy < 1e4)) { this.reset(); dcy = 0; }
       this.gSmooth += (gain - this.gSmooth) * 0.002;
       const v = dcy * drive;
       out[n] = (v / (1 + Math.abs(v))) * 0.55 * this.gSmooth;
@@ -132,24 +138,40 @@ registerProcessor('engine-synth', EngineSynth);
 `;
 
 export function audioReady() { return !!ctx; }
-export function setReverb(v) { if (reverbSend) reverbSend.gain.setTargetAtTime(v, ctx.currentTime, 0.15); }
+let revOn = false, revOffT = 0;
+export function setReverb(v) {
+  if (!reverbSend) return;
+  if (v > 0 && !revOn) { clearTimeout(revOffT); try { reverbSend.connect(reverb); } catch (e) { /* */ } revOn = true; }
+  reverbSend.gain.setTargetAtTime(v, ctx.currentTime, 0.15);
+  if (v <= 0 && revOn) { clearTimeout(revOffT); revOffT = setTimeout(() => { try { reverbSend.disconnect(reverb); } catch (e) { /* */ } revOn = false; }, 2500); }
+}
 export function audioCtx() { return ctx; }
 
 export function initAudio() {
   if (ctx) { if (ctx.state === 'suspended') ctx.resume(); return; }
-  try { ctx = new (window.AudioContext || window.webkitAudioContext)({ latencyHint: 'interactive' }); } catch (e) { ctx = null; return; }
+  // 'balanced': biraz daha büyük ses tamponu → ana iş parçacığı takıldığında cızırtı/kopma olmaz
+  try { ctx = new (window.AudioContext || window.webkitAudioContext)({ latencyHint: 'balanced' }); } catch (e) { ctx = null; return; }
   master = ctx.createGain(); master.gain.value = 0.8;
   const comp = ctx.createDynamicsCompressor();
   comp.threshold.value = -16; comp.knee.value = 12; comp.ratio.value = 3.5; comp.attack.value = 0.004; comp.release.value = 0.2;
-  master.connect(comp); comp.connect(ctx.destination);
+  // son kademe: sert limiter + yumuşak kırpıcı (çarpışma/patlama tepeleri hoparlörü bozmasın)
+  const lim = ctx.createDynamicsCompressor();
+  lim.threshold.value = -3; lim.knee.value = 0; lim.ratio.value = 20; lim.attack.value = 0.001; lim.release.value = 0.06;
+  const clip = ctx.createWaveShaper();
+  const cv = new Float32Array(2048); for (let i = 0; i < cv.length; i++) { const x = (i / (cv.length - 1)) * 2 - 1; cv[i] = Math.tanh(x * 1.15) / Math.tanh(1.15); }
+  clip.curve = cv; clip.oversample = 'none';
+  master.connect(comp); comp.connect(lim); lim.connect(clip); clip.connect(ctx.destination);
+  // sekme arka plandayken sesi durdur (geri gelince kopuk kopuk çalmasın)
+  document.addEventListener('visibilitychange', () => { if (!ctx) return; if (document.hidden) ctx.suspend().catch(() => {}); else ctx.resume().catch(() => {}); });
   sfxBus = ctx.createGain(); sfxBus.connect(master);
   engBus = ctx.createGain(); engBus.connect(master);
   // tünel yankısı (sentetik impuls)
-  const len = Math.floor(ctx.sampleRate * 1.6), ir = ctx.createBuffer(2, len, ctx.sampleRate);
+  const len = Math.floor(ctx.sampleRate * 1.1), ir = ctx.createBuffer(2, len, ctx.sampleRate);
   for (let ch = 0; ch < 2; ch++) { const d = ir.getChannelData(ch); for (let i = 0; i < len; i++) d[i] = (Math.random() * 2 - 1) * Math.pow(1 - i / len, 3.2) * (i < 200 ? i / 200 : 1); }
   reverb = ctx.createConvolver(); reverb.buffer = ir;
   reverbSend = ctx.createGain(); reverbSend.gain.value = 0;
-  engBus.connect(reverbSend); reverbSend.connect(reverb); reverb.connect(master);
+  // konvolüsyon pahalı: yalnızca tünelde bağlanır (setReverb)
+  engBus.connect(reverbSend); reverb.connect(master);
   ambBus = ctx.createGain(); ambBus.gain.value = 0.6; ambBus.connect(master);
   noiseBuf = ctx.createBuffer(1, ctx.sampleRate * 2, ctx.sampleRate);
   const d = noiseBuf.getChannelData(0);
@@ -422,7 +444,8 @@ export class SpatialEngine {
     this.pan.refDistance = 7; this.pan.rolloffFactor = 1.3; this.pan.maxDistance = 600;
     this.pan.connect(engBus);
     this.engine = new EngineVoice(spec, this.pan);
-    this.engine.out.gain.value = 0.7;
+    this.engine.out.gain.setValueAtTime(0, ctx.currentTime);
+    this.engine.out.gain.setTargetAtTime(0.7, ctx.currentTime, 0.12);
   }
   update(veh, lisPos, lisVel) {
     if (!this.ok) return;
@@ -542,9 +565,19 @@ export class EnvAmbience {
 // ------------------------------------------------------------
 //  Tek seferlik sesler
 // ------------------------------------------------------------
+// aynı ses çok sık tetiklenirse (duvar sürtünmesi, arka arkaya çarpışma) ses iş parçacığı boğulup cızırdıyordu
+const SFX_GAP = { scrape: 0.11, impact: 0.08, thud: 0.12, carhit: 0.12, crunch: 0.12, glass: 0.3, blowoff: 0.25, backfire: 0.06, crackle: 0.08, shift: 0.07, position: 0.35, hover: 0.05, tick: 0.035, boom: 0.12, beep: 0.05 };
+const IMPORTANT = new Set(['go', 'beep', 'finish', 'lap', 'best', 'finalLap', 'click', 'back', 'buy', 'levelup', 'error', 'starter', 'catch', 'swoosh', 'toggle']);
+const lastSfx = new Map(); const recentSfx = [];
 export function sfx(name, amount = 1) {
-  if (!ctx) return;
+  if (!ctx || ctx.state === 'closed' || document.hidden) return;
   const t = ctx.currentTime;
+  const gap = SFX_GAP[name] != null ? SFX_GAP[name] : 0.03;
+  const last = lastSfx.get(name);
+  if (last != null && t - last < gap) return;
+  while (recentSfx.length && t - recentSfx[0] > 0.3) recentSfx.shift();
+  if (recentSfx.length >= 12 && !IMPORTANT.has(name)) return;
+  lastSfx.set(name, t); recentSfx.push(t);
   const env = (node, a, d, peak, bus = sfxBus) => { const g = ctx.createGain(); g.gain.setValueAtTime(0.0001, t); g.gain.linearRampToValueAtTime(peak, t + a); g.gain.exponentialRampToValueAtTime(0.0001, t + a + d); node.connect(g); g.connect(bus); return g; };
   const nz = (dur) => { const n = noise(false); n.start(t, Math.random()); n.stop(t + dur); return n; };
   const tone = (type, f0, f1, at, a, d, peak, bus = sfxBus) => {
