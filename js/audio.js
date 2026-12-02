@@ -5,7 +5,7 @@
 //  susturucu, emme gürültüsü, gaz kesmede patlamalar, kesici).
 // ============================================================
 let ctx = null;
-let master, sfxBus, engBus, ambBus;
+let master, sfxBus, engBus, ambBus, gameGate, tyreGate;
 let noiseBuf;
 let workletReady = false;
 let workletFailed = false;
@@ -164,15 +164,19 @@ export function initAudio() {
   // sekme arka plandayken sesi durdur (geri gelince kopuk kopuk çalmasın)
   document.addEventListener('visibilitychange', () => { if (!ctx) return; if (document.hidden) ctx.suspend().catch(() => {}); else ctx.resume().catch(() => {}); });
   sfxBus = ctx.createGain(); sfxBus.connect(master);
-  engBus = ctx.createGain(); engBus.connect(master);
+  // oyun içi sürekli sesler (motor, lastik, ortam, yankı) bu kapılardan geçer: duraklatınca susturulur,
+  // menü düğmelerinin sesleri (sfxBus) çalmaya devam eder
+  gameGate = ctx.createGain(); gameGate.connect(master);
+  tyreGate = ctx.createGain(); tyreGate.connect(sfxBus);
+  engBus = ctx.createGain(); engBus.connect(gameGate);
   // tünel yankısı (sentetik impuls)
   const len = Math.floor(ctx.sampleRate * 1.1), ir = ctx.createBuffer(2, len, ctx.sampleRate);
   for (let ch = 0; ch < 2; ch++) { const d = ir.getChannelData(ch); for (let i = 0; i < len; i++) d[i] = (Math.random() * 2 - 1) * Math.pow(1 - i / len, 3.2) * (i < 200 ? i / 200 : 1); }
   reverb = ctx.createConvolver(); reverb.buffer = ir;
   reverbSend = ctx.createGain(); reverbSend.gain.value = 0;
   // konvolüsyon pahalı: yalnızca tünelde bağlanır (setReverb)
-  engBus.connect(reverbSend); reverb.connect(master);
-  ambBus = ctx.createGain(); ambBus.gain.value = 0.6; ambBus.connect(master);
+  engBus.connect(reverbSend); reverb.connect(gameGate);
+  ambBus = ctx.createGain(); ambBus.gain.value = 0.6; ambBus.connect(gameGate);
   noiseBuf = ctx.createBuffer(1, ctx.sampleRate * 2, ctx.sampleRate);
   const d = noiseBuf.getChannelData(0);
   for (let i = 0; i < d.length; i++) d[i] = Math.random() * 2 - 1;
@@ -182,6 +186,13 @@ export function initAudio() {
       ctx.audioWorklet.addModule(url).then(() => { workletReady = true; }).catch(() => { workletFailed = true; });
     } catch (e) { workletFailed = true; }
   } else workletFailed = true;
+}
+
+// duraklatma: oyun seslerini hızla kıs / geri aç
+export function setGamePaused(on) {
+  if (!ctx || !gameGate) return;
+  const t = ctx.currentTime;
+  for (const g of [gameGate, tyreGate]) { g.gain.cancelScheduledValues(t); g.gain.setValueAtTime(g.gain.value, t); g.gain.setTargetAtTime(on ? 0 : 1, t, on ? 0.03 : 0.12); }
 }
 
 export function setVolumes(s) {
@@ -298,7 +309,7 @@ export class CarAudio {
     this.ok = true;
     this.spec = spec;
     this.engine = null;
-    this.mix = ctx.createGain(); this.mix.connect(sfxBus);
+    this.mix = ctx.createGain(); this.mix.connect(tyreGate);
     // lastik çığlığı: dar bant gürültü + tonal bileşen
     this.sq = noise();
     this.sqf = ctx.createBiquadFilter(); this.sqf.type = 'bandpass'; this.sqf.frequency.value = 1500; this.sqf.Q.value = 5;

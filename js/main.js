@@ -8,7 +8,7 @@ import { Game, playerAssist } from './game.js';
 import { Net, RoomNet } from './net.js';
 import { Track } from './track.js';
 import { Vehicle } from './physics.js';
-import { initAudio, setVolumes, sfx } from './audio.js';
+import { initAudio, setVolumes, sfx, setGamePaused } from './audio.js';
 import { LIVERIES } from './carModel.js';
 import { Music } from './music.js';
 import { loadCarKits, carKit } from './carKit.js';
@@ -770,7 +770,7 @@ class App {
   //  OYUN
   // ------------------------------------------------------------
   startGame(cfg) {
-    initAudio(); setVolumes(this.save.settings);
+    initAudio(); setVolumes(this.save.settings); setGamePaused(false);
     this.music.stop();
     this.showScreen(null);
     this.showroom.active = false;
@@ -832,6 +832,7 @@ class App {
 
   endGame() {
     if (!this.game) return;
+    setGamePaused(false);
     this.game.dispose();
     this.game = null;
     this.resultsGame = null;
@@ -851,6 +852,7 @@ class App {
     const on = force != null ? force : !g.paused;
     if (g.state === 'finished' && on) return;
     g.paused = on;
+    setGamePaused(on);
     $('pause').classList.toggle('hidden', !on);
     $('pRestart').classList.toggle('hidden', !!g.net);
     if (!on && this.screen === 'settings') this.showScreen(null);

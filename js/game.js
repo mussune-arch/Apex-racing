@@ -707,6 +707,17 @@ export class Game {
     return mix(a, b, smooth01((t - I.orbitEnd) / (I.end - I.orbitEnd)), out);
   }
 
+  // pist orta çizgisinde kesirli indeksteki nokta; w>0 ise ±w örnek üzerinden üçgen pencereyle yumuşatılır
+  trackSmooth(fi, w, out) {
+    const T = this.track; let sx = 0, sz = 0, sw = 0;
+    for (let k = -w; k <= w; k++) {
+      const j = fi + k, j0 = Math.floor(j), f = j - j0, wt = w + 1 - Math.abs(k);
+      const a = T.wrap(j0), b = T.wrap(j0 + 1);
+      sx += (T.x[a] + (T.x[b] - T.x[a]) * f) * wt; sz += (T.z[a] + (T.z[b] - T.z[a]) * f) * wt; sw += wt;
+    }
+    return out.set(sx / sw, 0, sz / sw);
+  }
+
   initCine() {
     const T = this.track, B = T.bounds, v = this.player.veh;
     const cx = (B.minX + B.maxX) / 2, cz = (B.minZ + B.maxZ) / 2, E = Math.max(B.maxX - B.minX, B.maxZ - B.minZ);
@@ -729,10 +740,11 @@ export class Game {
       // pist boyunca alçalarak uçuş, aracın arkasına doğru
       const u = smooth01((t - I.over) / (I.flyEnd - I.over + 0.7));
       const fi = C.i0 - C.flyN * (1 - u) - 6;
-      const p0 = T.pointAt(Math.floor(fi)), p1 = T.pointAt(Math.floor(fi) + 1), f = fi - Math.floor(fi);
+      // pist üzerinde kesintisiz (ara değerli + yumuşatılmış) noktalar: kamera ve bakış noktası
+      // pist noktalarından noktaya atlamasın → titreme olmaz
       const h = 2.2 + 85 * Math.pow(1 - u, 1.6);
-      o.pos.set(p0.x + (p1.x - p0.x) * f, h, p0.z + (p1.z - p0.z) * f);
-      const la = T.pointAt(Math.floor(fi) + Math.round((24 + 30 * (1 - u)) / T.step));
+      this.trackSmooth(fi, 7, o.pos); o.pos.y = h;
+      const la = this.trackSmooth(fi + (24 + 30 * (1 - u)) / T.step, 10, _fa);
       _v.set(la.x, 1.2, la.z);
       const toCar = smooth01((u - 0.55) / 0.45);
       o.look.copy(_v).lerp(_v2.copy(v.pos).setY(v.pos.y + 0.5), toCar);
@@ -1327,6 +1339,11 @@ export class Game {
       fov = Math.max(14, Math.min(60, 1400 / Math.max(10, cam.position.distanceTo(v.pos))));
     }
     this.camSnap = false;
+    // yakın kesme düzlemi kameranın yerden yüksekliğine göre: yüksekten bakarken derinlik hassasiyeti
+    // yetmediği için yol / çizgi / bordür katmanları birbirine karışıp şerit şerit titriyordu (z-fighting)
+    const hAbove = Math.max(0, cam.position.y - v.pos.y);
+    const nearW = this.camMode >= 2 && this.state !== 'intro' ? 0.1 : Math.max(0.1, Math.min(14, hAbove * 0.12));
+    if (Math.abs(cam.near - nearW) > 0.01) { cam.near = nearW; cam.updateProjectionMatrix(); }
     if (Math.abs(cam.fov - fov) > 0.05) { cam.fov += (fov - cam.fov) * Math.min(1, dt * 4); cam.updateProjectionMatrix(); }
     this.updateSpeedLines(dt, speed, v.nitroActive);
   }
