@@ -242,8 +242,10 @@ export const TRACKS = [
   },
   {
     id: 'tokyo', name: 'Tokyo Sakura', desc: 'Sakura ağaçları, neon tabelalar ve torii kapılarıyla dar Tokyo sokakları. Düşen taçyapraklarının arasından yarış.',
-    pts: [[0, 0], [520, 0], [600, 90], [600, 300], [420, 300], [420, 460], [120, 460], [120, 300], [-80, 300], [-80, 120], [0, 120]], fillet: 30,
-    width: 14, runoff: 3, theme: 'tokyo', tod: 'sunset', laps: 3,
+    // başlangıç çizgisi uzun düzlüğün ortasında (ilk nokta düz bir ara nokta)
+    pts: [[260, 0], [520, 0], [600, 90], [600, 300], [420, 300], [420, 460], [120, 460], [120, 300], [-80, 300], [-80, 120], [0, 120], [0, 0]],
+    fillet: [0, 70, 70, 60, 60, 60, 60, 60, 60, 38, 38, 50],
+    width: 16, runoff: 4, theme: 'tokyo', tod: 'sunset', laps: 3,
   },
   {
     id: 'harbor', name: 'Liman Şehri', desc: 'Konteynerler, vinçler ve gökdelenler arasında teknik bir şehir pisti.',

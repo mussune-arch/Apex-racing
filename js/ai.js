@@ -18,7 +18,7 @@ export class AIDriver {
   targetSpeed(idx, speed) {
     const tr = this.track, N = tr.N;
     const s = this.v.spec;
-    const muG = 9.81 * (this.muK || 1.0) * (this.v.assist.model === 'arcade' ? 1.22 : 1) * s.mu * (0.86 + 0.14 * this.skill) * (this.v.wet ? 0.8 : 1);
+    const muG = 9.81 * (this.muK || 1.0) * (this.v.assist.model === 'arcade' ? 1.2 : 1) * s.mu * (0.86 + 0.14 * this.skill) * (this.v.wet ? 0.8 : 1);
     const decel = 7.6 * this.skill * (this.v.wet ? 0.78 : 1);
     const look = Math.min(260, speed * speed / (2 * decel) + 40);
     let tgt = 120;
@@ -117,7 +117,7 @@ export class AIDriver {
     const err = tgt - speed;
     let thr = 0, brk = 0;
     if (err > 0) thr = Math.min(1, 0.35 + err * 0.25);
-    else if (err < -1.2) brk = Math.min(1, -err * 0.18);
+    else if (err < -0.8) brk = Math.min(1, 0.15 - err * 0.3);
     else thr = 0.25;
     // aşırı kaymada gazı kes
     if (Math.abs(v.driftAngle) > 0.35) thr *= 0.5;

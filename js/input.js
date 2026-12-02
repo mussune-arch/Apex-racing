@@ -53,7 +53,7 @@ export class Controller {
     const L = down('KeyA', 'ArrowLeft'), R = down('KeyD', 'ArrowRight');
     const target = (R ? 1 : 0) - (L ? 1 : 0);
     // klavye için yumuşatılmış direksiyon
-    const rate = (target === 0 ? 6 : (Math.sign(target) !== Math.sign(this.steer) ? 9 : 4.2)) * sens;
+    const rate = (target === 0 ? 7 : (Math.sign(target) !== Math.sign(this.steer) ? 10 : 5.4)) * sens;
     const d = target - this.steer;
     this.steer += Math.sign(d) * Math.min(Math.abs(d), rate * dt);
     out.steer = this.steer;
@@ -77,7 +77,7 @@ export class Controller {
       const tt = (touch.right ? 1 : 0) - (touch.left ? 1 : 0);
       if (tt !== 0 || target === 0) {
         const d2 = tt - this.tsteer;
-        this.tsteer = (this.tsteer || 0) + Math.sign(d2) * Math.min(Math.abs(d2), (tt === 0 ? 6 : 3.6) * dt);
+        this.tsteer = (this.tsteer || 0) + Math.sign(d2) * Math.min(Math.abs(d2), (tt === 0 ? 7 : 4.6) * dt);
         if (tt !== 0 || Math.abs(this.tsteer) > 0.01) out.steer = this.tsteer;
       }
       if (touch.gas) out.throttle = 1;

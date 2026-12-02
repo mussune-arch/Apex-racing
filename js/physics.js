@@ -154,7 +154,7 @@ export class Vehicle {
     if (arcade) {
       // tutunma sınırına göre direksiyon açısı (ön lastik tepe kayma açısı civarında kalır)
       const vv = Math.max(4, Math.abs(this.speedLong));
-      const dMax = Math.min(maxSteer, s.wheelbase * 1.25 * G * s.mu / (vv * vv) + 0.09);
+      const dMax = Math.min(maxSteer, s.wheelbase * 1.4 * G * s.mu / (vv * vv) + 0.1);
       target = Math.max(-dMax, Math.min(dMax, target));
     }
     else if (!c.analog) target *= 1 / (1 + Math.max(0, this.speedLong - 8) * 0.022);
@@ -251,7 +251,7 @@ export class Vehicle {
       const loadSens = 1 - 0.09 * (loadRatio - 1);
       const arcadeTires = arcade;
       const onTarmac = surf.type === 'asphalt' || surf.type === 'curb' || surf.type === 'concrete';
-      const mu = (arcade ? 1.2 : 1.12) * s.mu * surf.mu * loadSens * (1 - this.wet * (arcade ? 0.15 : 0.2));
+      const mu = (arcade ? 1.32 : 1.12) * s.mu * surf.mu * loadSens * (1 - this.wet * (arcade ? 0.15 : 0.2));
       const Fmax = mu * fs;
       let Fx = 0, Fy = 0;
       if (sN > 1e-5 && arcadeTires) {
@@ -320,7 +320,7 @@ export class Vehicle {
     this.escCut = 1;
     if (arcade && speed > 4 && grounded >= 2 && c.handbrake < 0.3) {
       const yaw = this.angVel.dot(_up);
-      const rMax = 1.3 * G * s.mu / Math.max(5, speed);
+      const rMax = 1.45 * G * s.mu / Math.max(5, speed);
       const rDes = Math.max(-rMax, Math.min(rMax, -this.speedLong * Math.tan(this.steerAngle) / s.wheelbase));
       const ex = yaw - rDes;
       const lim = 0.08 + Math.abs(rDes) * 0.15;
