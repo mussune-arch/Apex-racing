@@ -576,3 +576,9 @@ body.touchmode .drift-total { top: 64px; }
 .acct-link { font-size: 12px; opacity: .55; text-decoration: underline; align-self: center; }
 .cta.danger { background: #d8334a; color: #fff; }
 @media (max-width: 720px) { .acct-btn { padding: 6px 8px; font-size: 10px; } .acct-stats { grid-template-columns: repeat(2, 1fr); } }
+
+/* fren yardımı göstergesi */
+.assist-badge { position: absolute; left: 50%; bottom: 128px; transform: translateX(-50%) scale(.9); padding: 4px 14px; border-radius: 6px;
+  font: 700 13px 'Orbitron', sans-serif; letter-spacing: 2px; color: #fff; background: rgba(230, 40, 60, .85); box-shadow: 0 0 18px rgba(255, 40, 60, .6);
+  opacity: 0; transition: opacity .12s, transform .12s; pointer-events: none; }
+.assist-badge.on { opacity: 1; transform: translateX(-50%) scale(1); }

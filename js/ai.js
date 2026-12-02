@@ -18,7 +18,7 @@ export class AIDriver {
   targetSpeed(idx, speed) {
     const tr = this.track, N = tr.N;
     const s = this.v.spec;
-    const muG = 9.81 * (this.muK || 1.0) * (this.v.assist.model === 'arcade' ? 1.2 : 1) * s.mu * (0.86 + 0.14 * this.skill) * (this.v.wet ? 0.8 : 1);
+    const muG = 9.81 * (this.muK || 1.0) * (this.v.assist.model === 'arcade' ? 1.36 : 1) * s.mu * (0.86 + 0.14 * this.skill) * (this.v.wet ? 0.8 : 1);
     const decel = 7.6 * this.skill * (this.v.wet ? 0.78 : 1);
     const look = Math.min(260, speed * speed / (2 * decel) + 40);
     let tgt = 120;

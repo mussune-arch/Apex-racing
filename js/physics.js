@@ -130,6 +130,7 @@ export class Vehicle {
   // Ana fizik adımı
   step(dt) {
     if (this.kinematic) return;
+    this._dt = dt;
     const s = this.spec, c = this.controls, m = this.mass;
     const q = this.quat;
     _fwd.set(0, 0, 1).applyQuaternion(q);
@@ -154,7 +155,7 @@ export class Vehicle {
     if (arcade) {
       // tutunma sınırına göre direksiyon açısı (ön lastik tepe kayma açısı civarında kalır)
       const vv = Math.max(4, Math.abs(this.speedLong));
-      const dMax = Math.min(maxSteer, s.wheelbase * 1.4 * G * s.mu / (vv * vv) + 0.1);
+      const dMax = Math.min(maxSteer, s.wheelbase * 1.75 * G * s.mu / (vv * vv) + 0.11);
       target = Math.max(-dMax, Math.min(dMax, target));
     }
     else if (!c.analog) target *= 1 / (1 + Math.max(0, this.speedLong - 8) * 0.022);
@@ -251,7 +252,7 @@ export class Vehicle {
       const loadSens = 1 - 0.09 * (loadRatio - 1);
       const arcadeTires = arcade;
       const onTarmac = surf.type === 'asphalt' || surf.type === 'curb' || surf.type === 'concrete';
-      const mu = (arcade ? 1.32 : 1.12) * s.mu * surf.mu * loadSens * (1 - this.wet * (arcade ? 0.15 : 0.2));
+      const mu = (arcade ? 1.55 : 1.12) * s.mu * surf.mu * loadSens * (1 - this.wet * (arcade ? 0.15 : 0.2));
       const Fmax = mu * fs;
       let Fx = 0, Fy = 0;
       if (sN > 1e-5 && arcadeTires) {
@@ -320,7 +321,7 @@ export class Vehicle {
     this.escCut = 1;
     if (arcade && speed > 4 && grounded >= 2 && c.handbrake < 0.3) {
       const yaw = this.angVel.dot(_up);
-      const rMax = 1.45 * G * s.mu / Math.max(5, speed);
+      const rMax = 1.85 * G * s.mu / Math.max(5, speed);
       const rDes = Math.max(-rMax, Math.min(rMax, -this.speedLong * Math.tan(this.steerAngle) / s.wheelbase));
       const ex = yaw - rDes;
       const lim = 0.08 + Math.abs(rDes) * 0.15;
@@ -331,6 +332,12 @@ export class Vehicle {
         this.escCut = Math.max(0.25, 1 - (Math.abs(da) - 0.1) * 3);
       }
       T.addScaledVector(_up, -yaw * this.inertia.y * 0.25 * Math.min(1, speed / 25));
+      // ön lastikler doyduğunda (viraja fazla hızlı girildi) direksiyon tutulurken araba hız kaybeder
+      const W0 = this.wheels[0], W1 = this.wheels[1];
+      const fSat = (Math.abs(W0.slipAngle || 0) + Math.abs(W1.slipAngle || 0)) * 0.5 / W0.peakSA;
+      if (fSat > 1.1 && Math.abs(c.steer) > 0.3 && speed > 8) {
+        F.addScaledVector(this.vel, -m * G * Math.min(0.5, (fSat - 1.1) * 0.6) * Math.abs(c.steer) / speed);
+      }
       // yan kaymayı sönümle (araba gittiği yöne bakar)
       const vLatB = this.vel.dot(_right);
       F.addScaledVector(_right, -vLatB * m * 0.6 * Math.min(1, speed / 10));
@@ -400,7 +407,7 @@ export class Vehicle {
     if (this.gear < 0 && this.speedLong > 0.5) brakeIn = Math.max(brakeIn, c.brake);
     let Tb = 0;
     if (brakeIn > 0) {
-      Tb = 2 * s.brakeTorque * (w.front ? s.brakeBias : 1 - s.brakeBias) * brakeIn;
+      Tb = 2 * s.brakeTorque * (w.front ? s.brakeBias : 1 - s.brakeBias) * brakeIn * (this.assist.model === 'arcade' ? 1.3 : 1);
       if (this.assist.abs && Math.abs(vLong) > 3 && w.slipRatio < -0.16) Tb *= 0.35;
     }
     if (!w.front && c.handbrake > 0) Tb += s.hbTorque * c.handbrake;
@@ -624,11 +631,13 @@ export class Vehicle {
     const s = this.spec, tr = this.track;
     const hw = s.W / 2, hl = s.L / 2;
     const pts = [[hw, hl], [-hw, hl], [hw, -hl], [-hw, -hl], [hw, 0], [-hw, 0]];
+    let touched = false;
     for (const p of pts) {
       const wp = _cp.set(p[0], 0.1, p[1]).applyQuaternion(this.quat).add(this.pos);
       const hit = tr.wallHit(wp.x, wp.z, this.trackIdx);
       if (!hit) continue;
       const n = _wr.set(hit.nx, 0, hit.nz);
+      touched = true;
       this.pos.addScaledVector(n, hit.pen);
       wp.addScaledVector(n, hit.pen);
       const pv = this.pointVelocity(wp, _vp);
@@ -639,7 +648,7 @@ export class Vehicle {
         _F.copy(n).multiplyScalar(j);
         _tmp.copy(pv).addScaledVector(n, -vn); _tmp.y = 0;
         const vt = _tmp.length();
-        if (vt > 0.01) _F.addScaledVector(_tmp, -Math.min(j * 0.25, vt / k) / vt);
+        if (vt > 0.01) _F.addScaledVector(_tmp, -Math.min(j * 0.5, vt / k) / vt);
         this.applyImpulse(_F, wp);
         if (-vn > 1.5 && this.wallHitCooldown <= 0) {
           this.wallHitCooldown = 0.25;
@@ -647,6 +656,8 @@ export class Vehicle {
         } else if (vt > 4) this.emit('scrape', vt * 0.3, wp.clone());
       }
     }
+    // duvara sürtünerek gitmek hız kaybettirir (duvardan sekerek gitmek avantaj olmasın)
+    if (touched && this.speed > 8) this.vel.multiplyScalar(1 - Math.min(0.03, 1.8 * this._dt));
   }
 }
 

@@ -176,6 +176,7 @@
         <tr><td><kbd>B</kbd></td><td>Arkaya bak</td></tr>
         <tr><td><kbd>L</kbd></td><td>Farlar</td></tr>
         <tr><td><kbd>R</kbd></td><td>Piste geri dön</td></tr>
+        <tr><td><kbd>T</kbd> <kbd>⌫</kbd></td><td>3 saniye geri sar (tek oyunculu)</td></tr>
         <tr><td><kbd>Esc</kbd></td><td>Duraklat</td></tr>
       </table>
       <p class="muted">Gamepad: RT gaz, LT fren, sol çubuk direksiyon, A el freni, X/B nitro, LB/RB vites, Y kamera.</p>
@@ -183,6 +184,10 @@
     <section class="glass pane">
       <h3>SÜRÜŞ İPUÇLARI</h3>
       <ul class="tips">
+        <li><b>Yoldaki oklar</b> (sürüş çizgisi): <b style="color:#3f6">yeşil</b> gaz, <b style="color:#fc2">sarı</b> gazı bırak, <b style="color:#f44">kırmızı</b> fren. Oklar senin o anki hızına göre renk değiştirir.</li>
+        <li><b>Sürüş yardımı</b> (Ayarlar, varsayılan Tam): viraja fazla hızlı girersen araba kendisi fren yapar (ekranda <b>FREN</b> yanar), direksiyonu çevirdiğinde viraj için yeterli dönüşü sağlar. Kendini hazır hissedince Hafif ya da Kapalı yap.</li>
+        <li>Bir hata yaptın mı? <b>T</b> ile 3 saniye geri sar, tekrar dene.</li>
+        <li><b>Zamana Karşı</b> modunda en iyi turun hayalet araba olarak kaydedilir; bir dahaki sefere ona karşı yarışırsın.</li>
         <li><b>Yarış</b> sürüş modeli (varsayılan) sağlam tutunma ve stabilite kontrolü sunar; virajdan önce fren yap, tepe noktasından sonra gaza bas.</li>
         <li>Bir aracın arkasına girip slipstream ile hız kazan, son anda yandan çık.</li>
         <li>Drift için Ayarlar → Sürüş modeli → Drift seç (Drift oyun modunda otomatik).</li>
@@ -220,7 +225,7 @@
   <div id="msg" class="msg"></div>
   <canvas id="speedo" width="300" height="300"></canvas>
   <div id="fps" class="fps"></div>
-  <div class="hud-keys muted">Esc: Duraklat · C: Kamera · R: Piste dön</div>
+  <div class="hud-keys muted">Esc: Duraklat · C: Kamera · R: Piste dön · T: Geri sar</div>
   <div id="touch" class="touch hidden">
     <div class="t-left"><button data-k="left">◀</button><button data-k="right">▶</button></div>
     <div class="t-right"><button data-k="nitro" class="t-n">N₂O</button><button data-k="hb" class="t-hb">EL FRENİ</button><button data-k="brake" class="t-b">FREN</button><button data-k="gas" class="t-g">GAZ</button></div>

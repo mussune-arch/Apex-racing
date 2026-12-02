@@ -13,9 +13,10 @@ import { CarAudio, sfx, SpatialEngine, setListener, Ambience, EnvAmbience, setRe
 import { CARS, computeSpec, carById, trackById, PARTS, PART_ORDER, defaultTune, PAINT_PRESETS } from './data.js';
 import { Controller, down, hit, clearHits } from './input.js';
 import { HUD, fmtTime } from './hud.js';
+import { DrivingLine } from './drivingLine.js';
 
 const DT = 1 / 300;
-const _v = new THREE.Vector3(), _v2 = new THREE.Vector3(), _q = new THREE.Quaternion();
+const _v = new THREE.Vector3(), _v2 = new THREE.Vector3(), _q = new THREE.Quaternion(), _fa = new THREE.Vector3();
 const Y_FLIP = new THREE.Quaternion().setFromAxisAngle(new THREE.Vector3(0, 1, 0), Math.PI);
 const DIFF = { easy: 0.8, normal: 0.88, hard: 0.95, legend: 1.0 };
 const REWARD = [6000, 4200, 3000, 2000, 1400, 1000, 700, 500];
@@ -72,6 +73,7 @@ export class Game {
     this.laps = cfg.mode === 'free' ? Infinity : cfg.mode === 'drift' ? Infinity : cfg.laps;
     this.wrongT = 0; this.sendT = 0;
     this.ghost = null; this.ghostRec = []; this.ghostRecT = 0;
+    this.snaps = []; this.snapT = 0; this.rewinds = 0;
     // çok oyunculu: herkes yüklenip host "go" diyene kadar bekle; bitiş sırası host'tan gelir
     this.mpWait = !!cfg.mp; this.loadInfo = null; this.mpOrder = []; this.dnfT = null;
 
@@ -81,6 +83,9 @@ export class Game {
     const grid = cfg.mp ? cfg.mp.grid : null;
     const mySlot = grid ? Math.max(0, grid.indexOf(this.net.myId)) : (cfg.mode === 'race' ? Math.min(cfg.opponents, 7) : 0);
     this.player = this.addRacer({ id: 'me', name: save.name, car, cs, isPlayer: true, slot: mySlot });
+    this.dline = new DrivingLine(this.track, this.player.veh.spec, this.wet);
+    if (this.mode === 'time') { const gs = loadGhost(cfg.trackId); if (gs) { this.ghostBest = gs.t; this.setGhost(gs.data); this.savedGhostT = gs.t; setTimeout(() => { if (this.hud && this.state !== 'replay') this.hud.message('EN İYİ TUR HAYALETİN: ' + fmtTime(gs.t), '', 3); }, 5000); } }
+    this.scene.add(this.dline.mesh);
     this.player.veh.assist = playerAssist(S, cfg.mode);
     this.audio = new CarAudio(this.player.veh.spec);
     this.voices = new Map();
@@ -212,7 +217,7 @@ export class Game {
 
   startReplay() {
     if (!this.recFrames || this.recFrames < 10) return false;
-    this.state = 'replay';
+    this.state = 'replay'; if (this.dline) this.dline.mesh.visible = false;
     clearHits();
     this.app.unlock('director');
     this.replay = { t: 0, speed: 1, playing: true, cam: 0, camT: 0, focus: this.player, end: (this.recFrames - 1) / 30 };
@@ -325,7 +330,7 @@ export class Game {
   //  Fotoğraf modu
   // ------------------------------------------------------------
   startPhoto() {
-    this.photo = { yaw: 2.6, pitch: 0.25, dist: 7, fov: 40 };
+    if (this.dline) this.dline.mesh.visible = false; this.photo = { yaw: 2.6, pitch: 0.25, dist: 7, fov: 40 };
     clearHits();
     this.hud.show(false);
     let el = document.getElementById('photoBar');
@@ -463,6 +468,7 @@ export class Game {
       this.lookBack = inp.look;
     } else { c.throttle = 0; c.brake = 0.5; c.nitro = false; }
     if (P.finished) { c.throttle = 0.25; c.brake = 0; c.nitro = false; c.steer = this.autoSteer(P); }
+    else if (racing && !this.paused) this.applyAssist(dt); else this.showAssist(0);
     const wasNitro = v.nitroActive;
 
     // yapay zekâ
@@ -561,6 +567,7 @@ export class Game {
       if ((vv.throttleEff || 0) < 0.05 && vv.rpm > vv.spec.redline * 0.6 && vv.spec.exhaustTone >= 1 && !vv.spec.ev && Math.random() < 0.012 * vv.spec.exhaustTone) { r.flame = 0.07; if (!r.isPlayer) r.popFx = true; }
     }
     this.updateVoices(dt);
+    if (this.dline) this.dline.update(v.trackIdx, v.speed, S.drivingLine || 'full', this.mode !== 'drift' && !P.finished && !this.photo && (this.state === 'race' || this.state === 'countdown' || this.state === 'intro'));
     if (this.env) this.env.update(dt, v.speed);
     this.atmo.update(v.pos, dt, this.camera);
     if (this.lightning > 0) {
@@ -586,6 +593,8 @@ export class Game {
     }
 
     this.record(dt);
+    this.snapshot(dt);
+    if (inp.rewind) this.rewind(3);
     this.updateCamera(dt);
     this.updateHUD(dt);
     this.render(dt);
@@ -768,7 +777,8 @@ export class Game {
     if (rec == null || lt < rec) { save.best[key] = lt; txt += '  · REKOR!'; this.app.persist(); sfx('best'); this.hud.flash(true); } else { sfx('lap'); this.hud.flash(false); }
     this.hud.message(txt, 'good', 2.5);
     if (this.mode === 'time') {
-      if (!this.ghostBest || lt < this.ghostBest) { this.ghostBest = lt; this.setGhost(this.ghostRec); }
+      if (!this.ghostBest || lt < this.ghostBest) { this.ghostBest = lt; this.setGhost(this.ghostRec); if (!this.rewindsThisLap) saveGhost(this.cfg.trackId, lt, this.ghostRec); }
+      this.rewindsThisLap = 0;
       this.ghostRec = [];
     }
     if (P.lap === 1) this.ghostRec = [];
@@ -860,6 +870,107 @@ export class Game {
   }
 
   // fizik NaN/sonsuz değer üretirse (aşırı sert çarpışma) aracı son sağlam konuma döndür
+  // ---- sürüş yardımı: fren yardımı (viraja fazla hızlı gelince fren + gaz kesme)
+  //      ve direksiyon yardımı (oyuncu viraja doğru çevirince yeterli açıyı garanti eder, duvardan uzak tutar)
+  applyAssist(dt) {
+    const lvl = this.settings.drivingAssist || 'full';
+    const v = this.player.veh, c = v.controls, T = this.track;
+    if (lvl === 'off' || v.assist.model === 'drift' || this.mode === 'drift') { this.showAssist(0); return; }
+    const info = v.trackInfo; const speed = v.speed;
+    if (!info || speed < 5 || v.gear < 0 || c.handbrake > 0.3) { this.showAssist(0); return; }
+    const full = lvl === 'full';
+    if (!this.assistAI) this.assistAI = new AIDriver(v, T, 1);
+    const ai = this.assistAI;
+    // fren yardımı
+    const tgt = ai.targetSpeed(info.i, speed) * (full ? 0.98 : 1.04);
+    const over = speed - tgt;
+    let ab = 0;
+    if (over > (full ? 0.4 : 1.2)) {
+      ab = Math.min(1, 0.12 + over * (full ? 0.2 : 0.16));
+      if (ab > c.brake) c.brake = ab; else ab = 0;
+      c.throttle = Math.min(c.throttle, Math.max(0, 0.6 - over * 0.4));
+      c.nitro = false;
+    }
+    // direksiyon yardımı: saf takip (pure pursuit) ile gereken direksiyon
+    const half = T.half - 1.4;
+    let lat = Math.max(-half, Math.min(half, info.lat));
+    lat = lat * 0.7 + T.line[info.i] * 0.85 * 0.3;
+    const Ld = 6 + speed * 0.42;
+    const pt = T.pointAt((info.i + Math.round(Ld / T.step)) % T.N, lat);
+    _fa.set(0, 0, 1).applyQuaternion(v.quat); _fa.y = 0; _fa.normalize();
+    const dx = pt.x - v.pos.x, dz = pt.z - v.pos.z;
+    const fw = dx * _fa.x + dz * _fa.z, rt = dx * (-_fa.z) + dz * _fa.x;
+    const alpha = Math.atan2(-rt, Math.max(0.1, fw));
+    const need = Math.max(-1, Math.min(1, -Math.atan(2 * v.spec.wheelbase * Math.sin(alpha) / Ld) / (v.spec.steer * Math.PI / 180)));
+    const p = c.steer;
+    // gidiş yönünde 0.7 sn sonra pistin dışına çıkacak mı?
+    const vx = v.vel.x, vz = v.vel.z;
+    const fut = T.nearest(v.pos.x + vx * 0.7, v.pos.z + vz * 0.7, info.i);
+    const danger = Math.abs(fut.lat) > T.half - 0.6 && Math.sign(fut.lat) === Math.sign(fut.lat - info.lat || fut.lat);
+    let out = p;
+    if (Math.abs(p) > 0.05 && Math.sign(p) === Math.sign(need)) {
+      // oyuncu doğru yöne çeviriyor: en az gerektiği kadar dön
+      const k = full ? 1 : 0.85;
+      if (Math.abs(need) * k > Math.abs(p)) out = need * k;
+    } else if (Math.abs(p) <= 0.05 && danger) {
+      out = need * (full ? 0.8 : 0.6);
+    } else if (danger && full && Math.sign(p) !== Math.sign(need)) {
+      out = p * 0.5 + need * 0.5;
+    }
+    c.steer = Math.max(-1, Math.min(1, out));
+    this.showAssist(ab);
+  }
+
+  showAssist(ab) {
+    let el = this._abEl;
+    if (!el) { el = this._abEl = document.createElement('div'); el.className = 'assist-badge'; el.textContent = 'FREN'; const h = document.getElementById('hud'); if (h) h.appendChild(el); }
+    const on = ab > 0.15;
+    if (on !== this._abOn) { el.classList.toggle('on', on); this._abOn = on; }
+  }
+
+  // ---- geri sarma (tek oyunculu): 0.1 sn'de bir tüm araçların durumunu sakla, T ile 3 sn geri dön
+  snapshot(dt) {
+    if (this.net || this.state !== 'race' || this.player.finished) return;
+    this.snapT += dt;
+    if (this.snapT < 0.1) return;
+    this.snapT = 0;
+    const snap = { t: this.raceTime, recFrames: this.recFrames || 0, ghostLen: this.ghostRec.length, racers: this.racers.map(r => {
+      const v = r.veh;
+      return { r: { lap: r.lap, half: r.half, lastIdx: r.lastIdx, lapStart: r.lapStart, best: r.best, last: r.last, recLen: r.rec ? r.rec.length : 0 },
+        v: { pos: v.pos.clone(), quat: v.quat.clone(), vel: v.vel.clone(), ang: v.angVel.clone(), gear: v.gear, rpm: v.rpm, steer: v.steerAngle, nitro: v.nitro, turbo: v.turbo, idx: v.trackIdx,
+          w: v.wheels.map(w => [w.omega, w.comp, w.compVel]) } };
+    }) };
+    this.snaps.push(snap);
+    if (this.snaps.length > 100) this.snaps.shift();
+  }
+
+  rewind(sec) {
+    if (this.net || this.mode === 'drift' || this.state !== 'race' || this.player.finished || !this.snaps.length) return;
+    const target = this.raceTime - sec;
+    let k = this.snaps.length - 1;
+    while (k > 0 && this.snaps[k].t > target) k--;
+    const s = this.snaps[k];
+    this.snaps.length = k; // bu andan sonrakileri at
+    this.raceTime = s.t;
+    this.racers.forEach((r, j) => {
+      const d = s.racers[j]; if (!d) return;
+      Object.assign(r, { lap: d.r.lap, half: d.r.half, lastIdx: d.r.lastIdx, lapStart: d.r.lapStart, best: d.r.best, last: d.r.last });
+      if (r.rec) r.rec.length = d.r.recLen;
+      const v = r.veh, q = d.v;
+      v.pos.copy(q.pos); v.quat.copy(q.quat); v.vel.copy(q.vel); v.angVel.copy(q.ang);
+      v.gear = q.gear; v.rpm = q.rpm; v.steerAngle = q.steer; v.nitro = q.nitro; v.turbo = q.turbo; v.trackIdx = q.idx; v.trackInfo = null;
+      v.wheels.forEach((w, i) => { [w.omega, w.comp, w.compVel] = q.w[i]; });
+      if (r.ai) { r.ai.stuckT = 0; r.ai.reverseT = 0; r.ai.stuckCount = 0; }
+    });
+    this.recFrames = s.recFrames;
+    this.ghostRec.length = Math.min(this.ghostRec.length, s.ghostLen);
+    this.rewinds++; this.rewindsThisLap = (this.rewindsThisLap || 0) + 1;
+    this.camSnap = true; this.shake = 0;
+    this.loseCombo();
+    this.hud.message(`⟲ ${sec} SN GERİ SARILDI`, '', 1.2);
+    sfx('back');
+  }
+
   nanGuard(r) {
     const v = r.veh, p = v.pos, q = v.quat, w = v.vel;
     const ok = Number.isFinite(p.x + p.y + p.z + q.x + q.y + q.z + q.w + w.x + w.y + w.z) && Math.abs(p.y) < 500 && w.lengthSq() < 160000;
@@ -1178,6 +1289,7 @@ export class Game {
 
   dispose() {
     this.hud.show(false);
+    if (this.dline) this.dline.dispose();
     if (this.audio) this.audio.stop();
     for (const vc of this.voices.values()) vc.stop();
     setReverb(0);
@@ -1219,4 +1331,25 @@ function nameTag(name, color) {
   const sp = new THREE.Sprite(new THREE.SpriteMaterial({ map: t, transparent: true, depthWrite: false, toneMapped: false }));
   sp.scale.set(2.6, 0.57, 1); sp.position.set(0, 2.15, 0); sp.renderOrder = 10;
   return sp;
+}
+
+// ---- en iyi tur hayaleti (zamana karşı) bu tarayıcıda saklanır
+const GHOST_KEY = 'apexdrift.ghost.v1.';
+function saveGhost(trackId, t, data) {
+  try {
+    const flat = [];
+    for (const f of data) flat.push(+f[0].toFixed(2), +f[1].toFixed(2), +f[2].toFixed(2), +f[3].toFixed(4), +f[4].toFixed(4), +f[5].toFixed(4), +f[6].toFixed(4));
+    const old = loadGhost(trackId);
+    if (old && old.t <= t) return;
+    localStorage.setItem(GHOST_KEY + trackId, JSON.stringify({ t, d: flat }));
+  } catch (e) { /* depolama dolu: hayalet kaydedilmez */ }
+}
+function loadGhost(trackId) {
+  try {
+    const o = JSON.parse(localStorage.getItem(GHOST_KEY + trackId));
+    if (!o || !Array.isArray(o.d) || !(o.t > 0)) return null;
+    const data = [];
+    for (let i = 0; i + 6 < o.d.length; i += 7) data.push(o.d.slice(i, i + 7));
+    return data.length ? { t: o.t, data } : null;
+  } catch (e) { return null; }
 }

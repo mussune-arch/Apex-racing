@@ -68,6 +68,7 @@ export class Controller {
     out.shiftDown = hit('KeyQ');
     out.camera = hit('KeyC');
     out.reset = hit('KeyR');
+    out.rewind = hit('KeyT') || hit('Backspace');
     out.pause = hit('Escape') || hit('KeyP');
     out.look = down('KeyB');
     out.horn = down('KeyH');

@@ -735,6 +735,8 @@ class App {
     );
     const dsec = h('div', { class: 'set-sec' }, h('h3', {}, 'SÜRÜŞ & YARDIMLAR'),
       row('Sürüş modeli', 'Yarış: sağlam tutunma ve stabilite · Simülasyon: gerçekçi · Drift: kaymaya izin verir', seg('driveModel', [['arcade', 'Yarış'], ['sim', 'Simülasyon'], ['drift', 'Drift']])),
+      row('Sürüş yardımı', 'Tam: viraja fazla hızlı girersen otomatik fren, direksiyonu çevirince yeterli dönüş · Hafif: sadece aşırı durumlarda', seg('drivingAssist', [['full', 'Tam'], ['light', 'Hafif'], ['off', 'Kapalı']])),
+      row('Sürüş çizgisi', 'Yolda renkli oklar: yeşil gaz, sarı dikkat, kırmızı fren', seg('drivingLine', [['full', 'Tam'], ['brake', 'Sadece virajlar'], ['off', 'Kapalı']])),
       row('Şanzıman', 'Manuelde E / Q ile vites', seg('gearbox', [['auto', 'Otomatik'], ['manual', 'Manuel']])),
       row('ABS', 'Fren kilitlenmesini önler', toggle('abs')),
       row('Çekiş kontrolü (TCS)', 'Patinajı azaltır — drift için kapat', toggle('tcs')),

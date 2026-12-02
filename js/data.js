@@ -313,7 +313,7 @@ export const DEFAULT_SETTINGS = {
   quality: 'high', rtx: false, rtxReflections: true, rtxAO: true, rtxCube: true,
   shadows: true, bloom: true, resScale: 1, fov: 62, showFps: true, shake: 1,
   master: 0.8, engineVol: 0.9, sfxVol: 0.8,
-  gearbox: 'auto', abs: true, tcs: true, driftAssist: 0.5, steerSens: 1, driveModel: 'arcade',
+  gearbox: 'auto', abs: true, tcs: true, driftAssist: 0.5, steerSens: 1, driveModel: 'arcade', drivingAssist: 'full', drivingLine: 'full',
   camera: 0, units: 'kmh', damage: true, music: 0.5, mirror: true, autoRes: true,
 };
 
