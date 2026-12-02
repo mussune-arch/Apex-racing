@@ -1,0 +1,255 @@
+<!doctype html>
+<html lang="tr">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=1, user-scalable=no">
+<title>APEX RACING</title>
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link href="https://fonts.googleapis.com/css2?family=Orbitron:wght@500;700;900&family=Rajdhani:wght@400;500;600;700&display=swap" rel="stylesheet">
+<link rel="stylesheet" href="style.css">
+<script type="importmap">
+{ "imports": {
+  "three": "https://cdn.jsdelivr.net/npm/three@0.160.0/build/three.module.js",
+  "three/addons/": "https://cdn.jsdelivr.net/npm/three@0.160.0/examples/jsm/"
+} }
+</script>
+<script src="https://unpkg.com/peerjs@1.5.4/dist/peerjs.min.js" defer></script>
+</head>
+<body>
+<canvas id="gl"></canvas>
+
+<!-- Yükleme -->
+<div id="loading" class="screen show">
+  <div class="logo big"><span>APEX</span><b>RACING</b></div>
+  <div class="load-bar"><i id="loadFill"></i></div>
+  <div id="loadText" class="muted">Motor ısınıyor…</div>
+</div>
+
+<!-- Ana menü -->
+<div id="menu" class="screen">
+  <div class="menu-bg"></div>
+  <div class="menu-top">
+    <div class="pilot-chip glass">
+      <div class="avatar" id="mAvatar">P</div>
+      <div class="pc-body">
+        <input id="mName" class="name-input" maxlength="16" spellcheck="false" aria-label="Pilot adı">
+        <div class="lvl-row"><b id="mLvl">SEVİYE 1</b><span id="mXp" class="muted"></span></div>
+        <div class="xpbar"><i id="mXpBar"></i></div>
+      </div>
+    </div>
+    <div class="top-chips">
+      <div class="chip-stat glass"><span class="muted">MADALYA</span><b id="mMedals">0</b></div>
+      <div class="chip-stat glass"><span class="muted">KREDİ</span><b id="mMoney" class="money">₺0</b></div>
+    </div>
+  </div>
+  <div class="menu-left">
+    <div class="logo"><span>APEX</span><b>RACING</b></div>
+    <div class="tagline">SOKAK · PİST · DAĞ YOLU</div>
+    <button id="mQuick" class="hero-cta">
+      <span class="hc-k">HEMEN YARIŞ</span>
+      <span class="hc-sub" id="mQuickSub">Monaco Riviera</span>
+      <span class="hc-go">›</span>
+    </button>
+    <nav class="menu-nav">
+      <button class="mbtn" data-go="career"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M7 4h10v3a5 5 0 0 1-10 0V4zm-3 1h3v2a3 3 0 0 1-3-2zm16 0h-3v2a3 3 0 0 0 3-2zM10 13h4v3h3v3H7v-3h3z"/></svg><span>KARİYER<small>Kupalar, madalyalar, seviye</small></span></button>
+      <button class="mbtn" data-go="play"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M5 3h2v18H5zM8 4h12l-2.5 4.5L20 13H8zm2 2v2h2V6zm4 0v2h2V6zm-2 2v2h2V8zm-2 2v2h2v-2zm4 0v2h2v-2z"/></svg><span>YARIŞ KUR<small>Pist, mod, rakip, hava</small></span></button>
+      <button class="mbtn" data-go="mp"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M8 11a3 3 0 1 1 0-6 3 3 0 0 1 0 6zm8 0a3 3 0 1 1 0-6 3 3 0 0 1 0 6zM2 19c0-3 3-5 6-5s6 2 6 5H2zm12 0c0-1.6-.6-3-1.7-4 .9-.6 2.2-1 3.7-1 3 0 6 2 6 5h-8z"/></svg><span>ÇOK OYUNCULU<small>Lobi kur, açık lobilere katıl</small></span></button>
+      <button class="mbtn" data-go="garage"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M3 10l9-6 9 6v10h-4v-7H7v7H3V10zm6 5h6v1H9zm0 2h6v1H9z"/></svg><span>GARAJ<small>Parça, tuning, boya, kaplama</small></span></button>
+      <button class="mbtn sm" data-go="settings"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 8.5a3.5 3.5 0 1 1 0 7 3.5 3.5 0 0 1 0-7zM10.5 2h3l.5 2.6 2 .9 2.2-1.5 2.1 2.1-1.5 2.2.9 2 2.6.5v3l-2.6.5-.9 2 1.5 2.2-2.1 2.1-2.2-1.5-2 .9-.5 2.6h-3l-.5-2.6-2-.9-2.2 1.5-2.1-2.1 1.5-2.2-.9-2L2 13.5v-3l2.6-.5.9-2L4 5.8l2.1-2.1 2.2 1.5 2-.9z"/></svg><span>AYARLAR</span></button>
+      <button class="mbtn sm" data-go="help"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 2a10 10 0 1 1 0 20 10 10 0 0 1 0-20zm-1 15v2h2v-2h-2zm1-11c-2.2 0-4 1.6-4 3.6h2c0-1 .9-1.6 2-1.6s2 .6 2 1.5c0 1.8-3 1.6-3 4.5h2c0-2 3-2.2 3-4.6C16 7.5 14.2 6 12 6z"/></svg><span>NASIL OYNANIR</span></button>
+    </nav>
+  </div>
+  <div class="menu-car glass">
+    <div class="mc-head">
+      <button class="carnav" id="mPrev" aria-label="Önceki araç">‹</button>
+      <div class="mc-name"><small id="mCarCls" class="muted"></small><b id="mCar">—</b></div>
+      <button class="carnav" id="mNext" aria-label="Sonraki araç">›</button>
+    </div>
+    <div id="mBars" class="mbars"></div>
+    <div id="mStats" class="mini-stats"></div>
+    <button class="cta alt" data-go="garage">GARAJDA DÜZENLE</button>
+  </div>
+  <button class="menu-event glass" id="mEvent"></button>
+  <div class="menu-foot muted">WASD / Oklar · Space el freni · Shift nitro · C kamera · Gamepad destekli</div>
+</div>
+
+<!-- Yarış seçimi -->
+<div id="play" class="screen">
+  <header class="top"><button class="back" data-go="menu">‹ GERİ</button><h1>YARIŞ KUR</h1><span class="money" data-money></span></header>
+  <div class="play-wrap">
+    <section class="glass pane">
+      <h3>MOD</h3><div id="modeList" class="chips"></div>
+      <h3>PİST</h3><div id="trackList" class="track-cards"></div>
+    </section>
+    <section class="glass pane narrow">
+      <h3>AYARLAR</h3>
+      <div id="raceOpts" class="opts"></div>
+      <button id="startRace" class="cta">YARIŞA BAŞLA ›</button>
+    </section>
+  </div>
+</div>
+
+<!-- Kariyer -->
+<div id="career" class="screen">
+  <header class="top"><button class="back" data-go="menu">‹ GERİ</button><h1>KARİYER</h1><span class="money" data-money></span></header>
+  <div class="career-head"><div id="cMedals"></div><div class="muted">Madalya topla: altın 3 · gümüş 2 · bronz 1 puan. Yeni kademeleri puanla aç.</div></div>
+  <div id="cTiers" class="career-wrap"></div>
+</div>
+
+<!-- Garaj -->
+<div id="garage" class="screen">
+  <header class="top"><button class="back" data-go="menu">‹ GERİ</button><h1>GARAJ</h1><span class="money" data-money></span></header>
+  <div class="garage-tabs" id="gTabs">
+    <button data-tab="cars" class="on">ARAÇLAR</button>
+    <button data-tab="parts">PARÇALAR</button>
+    <button data-tab="tune">TUNING</button>
+    <button data-tab="paint">BOYA & GÖRÜNÜM</button>
+  </div>
+  <section class="glass gpanel" id="gPanel"></section>
+  <section class="glass gstats" id="gStats"></section>
+  <div class="garage-hint muted">Sürükleyerek arabayı döndür · Tekerlekle yakınlaş</div>
+</div>
+
+<!-- Çok oyunculu -->
+<div id="mp" class="screen">
+  <header class="top"><button class="back" id="mpBack">‹ GERİ</button><h1>ÇOK OYUNCULU</h1><span class="money" data-money></span></header>
+  <div id="mpEntry" class="mp-entry">
+    <section class="glass pane narrow">
+      <h3>LOBİ KUR</h3>
+      <p class="muted">Lobini kur: arkadaşların “Açık Lobiler” listesinden tek tıkla ya da 5 haneli oda koduyla katılır. 8 oyuncuya kadar.</p>
+      <button id="mpHost" class="cta">LOBİ OLUŞTUR</button>
+    </section>
+    <section class="glass pane narrow">
+      <h3>LOBİYE KATIL</h3>
+      <input id="mpCode" class="code-input" maxlength="5" placeholder="KOD" spellcheck="false">
+      <button id="mpJoin" class="cta alt">KATIL</button>
+    </section>
+    <section id="mpBrowse" class="glass pane wide hidden">
+      <div class="row between"><h3>AÇIK LOBİLER</h3><span class="live-dot">CANLI</span></div>
+      <div id="mpList" class="lob-list"></div>
+    </section>
+    <section id="mpHelp" class="glass pane wide mp-help hidden"></section>
+    <div id="mpStatus" class="mp-status muted"></div>
+    <div id="mpMode" class="mp-mode muted"></div>
+  </div>
+  <div id="mpLobby" class="mp-lobby hidden">
+    <section class="glass pane">
+      <div class="row between"><h3>OYUNCULAR</h3><div class="room">ODA KODU <b id="mpRoom">-----</b> <button id="mpCopy" class="mini">KOPYALA</button></div></div>
+      <div id="mpPlayers" class="players"></div>
+      <div class="row gap">
+        <button id="mpReady" class="cta alt">HAZIR</button>
+        <button id="mpStart" class="cta">YARIŞI BAŞLAT</button>
+      </div>
+    </section>
+    <section class="glass pane narrow">
+      <h3>LOBİ AYARLARI</h3>
+      <div id="mpOpts" class="opts"></div>
+      <h3>SOHBET</h3>
+      <div id="mpChat" class="chat"></div>
+      <input id="mpMsg" class="chat-input" maxlength="200" placeholder="Mesaj yaz, Enter…">
+    </section>
+  </div>
+</div>
+
+<!-- Ayarlar -->
+<div id="settings" class="screen">
+  <header class="top"><button class="back" data-go="back">‹ GERİ</button><h1>AYARLAR</h1><span></span></header>
+  <div class="settings-wrap glass" id="setWrap"></div>
+</div>
+
+<!-- Yardım -->
+<div id="help" class="screen">
+  <header class="top"><button class="back" data-go="menu">‹ GERİ</button><h1>NASIL OYNANIR</h1><span></span></header>
+  <div class="help-wrap">
+    <section class="glass pane">
+      <h3>KONTROLLER</h3>
+      <table class="keys">
+        <tr><td><kbd>W</kbd><kbd>↑</kbd></td><td>Gaz</td></tr>
+        <tr><td><kbd>S</kbd><kbd>↓</kbd></td><td>Fren / Geri vites</td></tr>
+        <tr><td><kbd>A</kbd><kbd>D</kbd></td><td>Direksiyon</td></tr>
+        <tr><td><kbd>Space</kbd></td><td>El freni (drift başlat)</td></tr>
+        <tr><td><kbd>Shift</kbd> <kbd>N</kbd></td><td>Nitro</td></tr>
+        <tr><td><kbd>E</kbd> / <kbd>Q</kbd></td><td>Vites yükselt / düşür (manuel)</td></tr>
+        <tr><td><kbd>C</kbd></td><td>Kamera değiştir</td></tr>
+        <tr><td><kbd>B</kbd></td><td>Arkaya bak</td></tr>
+        <tr><td><kbd>L</kbd></td><td>Farlar</td></tr>
+        <tr><td><kbd>R</kbd></td><td>Piste geri dön</td></tr>
+        <tr><td><kbd>Esc</kbd></td><td>Duraklat</td></tr>
+      </table>
+      <p class="muted">Gamepad: RT gaz, LT fren, sol çubuk direksiyon, A el freni, X/B nitro, LB/RB vites, Y kamera.</p>
+    </section>
+    <section class="glass pane">
+      <h3>SÜRÜŞ İPUÇLARI</h3>
+      <ul class="tips">
+        <li><b>Yarış</b> sürüş modeli (varsayılan) sağlam tutunma ve stabilite kontrolü sunar; virajdan önce fren yap, tepe noktasından sonra gaza bas.</li>
+        <li>Bir aracın arkasına girip slipstream ile hız kazan, son anda yandan çık.</li>
+        <li>Drift için Ayarlar → Sürüş modeli → Drift seç (Drift oyun modunda otomatik).</li>
+        <li>Virajdan önce el frenini kısa çek, ardından gazla arkayı kaydır.</li>
+        <li>Drift sırasında direksiyonu kayma yönüne çevir (kontra). <b>Drift Asistanı</b> bunu otomatik yapar.</li>
+        <li>Driftte <b>TCS'yi kapat</b>. Kaynaklı diferansiyel + drift lastiği + açı kiti = drift canavarı.</li>
+        <li>Kesintisiz drift kombo çarpanını ×5'e kadar yükseltir. Duvara çarpmak komboyu sıfırlar.</li>
+        <li>Garajda yay, amortisör, kamber, viraj demiri ve lastik basıncıyla aracın karakterini değiştir.</li>
+        <li><b>RTX modu</b>: gerçek zamanlı yansımalar (ıslak asfaltta harika görünür), GTAO ve dinamik araba yansımaları.</li>
+      </ul>
+      <h3>LİSANSLAR</h3>
+      <p class="muted" style="font-size:13px;line-height:1.5">Araç modelleri: 2004 Cadillac CTS-V race car, 2002 Mercedes-Benz CLK DTM, BMW M3 GTR GT2, 2010 Chevrolet Corvette C6.R, 1999 Audi R8C, 1994 Bugatti EB110 LM — <b>Dave Love</b> (sketchfab.com/Tyler_Dave), <a href="https://creativecommons.org/licenses/by/4.0/" target="_blank" rel="noopener" style="color:var(--cyan)">CC BY 4.0</a>. Oyun için optimize edildi (doku boyutu, geometri sıkıştırma ve sadeleştirme), tekerlekler ayrıştırıldı. Marka adları ve logolar sahiplerine aittir; bu oyun markalarla bağlantılı değildir. Three.js (MIT), PeerJS (MIT).</p>
+    </section>
+  </div>
+</div>
+
+<!-- HUD -->
+<div id="hud" class="hidden">
+  <div class="hud-tl">
+    <div class="pos"><b id="hPos">1</b><span id="hPosOf">/6</span></div>
+    <div class="hud-lines">
+      <div><span class="muted">TUR</span> <b id="hLap">1/3</b></div>
+      <div><span class="muted">SÜRE</span> <b id="hTime">0:00.000</b></div>
+      <div><span class="muted">EN İYİ</span> <b id="hBest">--:--.---</b></div>
+    </div>
+    <div id="hBoard" class="board"></div>
+    <div id="hGap" class="gaps"></div>
+  </div>
+  <canvas id="minimap" width="220" height="220"></canvas>
+  <div id="drift" class="drift hidden"><div id="dMult">×1</div><div id="dPts">0</div><div id="dLbl">DRIFT</div><div class="dbar"><i id="dBar"></i></div></div>
+  <div id="driftTotal" class="drift-total hidden"><span class="muted">DRIFT PUANI</span> <b id="dTotal">0</b></div>
+  <div id="mirror" class="mirror hidden"></div>
+  <div id="center" class="center"></div>
+  <div id="hDraft" class="draft">⟫ SLIPSTREAM</div>
+  <div id="msg" class="msg"></div>
+  <canvas id="speedo" width="300" height="300"></canvas>
+  <div id="fps" class="fps"></div>
+  <div class="hud-keys muted">Esc: Duraklat · C: Kamera · R: Piste dön</div>
+  <div id="touch" class="touch hidden">
+    <div class="t-left"><button data-k="left">◀</button><button data-k="right">▶</button></div>
+    <div class="t-right"><button data-k="nitro" class="t-n">N₂O</button><button data-k="hb" class="t-hb">EL FRENİ</button><button data-k="brake" class="t-b">FREN</button><button data-k="gas" class="t-g">GAZ</button></div>
+    <div class="t-top"><button data-k="cam">🎥</button><button data-k="reset">↺</button><button data-k="pause">❚❚</button></div>
+  </div>
+</div>
+
+<!-- Duraklat -->
+<div id="pause" class="overlay hidden">
+  <div class="glass dialog">
+    <h2>DURAKLATILDI</h2>
+    <button class="cta" id="pResume">DEVAM ET</button>
+    <button class="cta alt" id="pRestart">YENİDEN BAŞLAT</button>
+    <button class="cta alt" id="pPhoto">FOTOĞRAF MODU</button>
+    <button class="cta alt" id="pSettings">AYARLAR</button>
+    <button class="cta alt" id="pQuit">ANA MENÜ</button>
+  </div>
+</div>
+
+<!-- Sonuçlar -->
+<div id="results" class="overlay hidden">
+  <div class="glass dialog wide">
+    <h2 id="rTitle">YARIŞ BİTTİ</h2>
+    <div id="rBody"></div>
+    <div class="row gap center-row" id="rBtns"></div>
+  </div>
+</div>
+
+<div id="toasts"></div>
+
+<script type="module" src="js/main.js"></script>
+</body>
+</html>
