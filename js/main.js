@@ -795,6 +795,8 @@ class App {
             this.game.scene.traverse(o => { if ((o.isMesh || o.isPoints || o.isLine) && o.frustumCulled) { culled.push(o); o.frustumCulled = false; } });
             this.game.fx.warmup(this.game.player.veh.pos);
             this.game.render(1 / 60);
+            // dikiz aynası ekrana ayrı renk uzayında çizer: onun shader'larını da şimdi hazırla
+            if (this.save.settings.mirror && !document.body.classList.contains('m')) this.game.renderMirror(true);
             for (const o of culled) o.frustumCulled = true;
             this.game.fx.clearAll();
           } catch (e) { console.warn('ısınma', e); }

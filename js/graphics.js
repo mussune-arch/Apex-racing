@@ -247,6 +247,13 @@ const SanitizeShader = {
     }`,
 };
 
+// Gölge haritası: three.js, alfa testi olmayan malzemelerde bile dokuyu gölge derinlik malzemesine kopyalıyor;
+// çizim sırasına göre aynı malzeme dokulu / dokusuz iki farklı program istiyor ve yarış ortasında yeni shader
+// derlenip takılma oluyordu. Alfa testi yoksa doku gölgede işe yaramaz → kaldır (tek program, biraz da hız).
+THREE.Object3D.prototype.onBeforeShadow = function (renderer, object, camera, shadowCamera, geometry, depthMaterial) {
+  if (depthMaterial && !(depthMaterial.alphaTest > 0)) { depthMaterial.map = null; depthMaterial.alphaMap = null; }
+};
+
 export class Graphics {
   constructor(canvas) {
     const r = this.renderer = new THREE.WebGLRenderer({ canvas, antialias: true, powerPreference: 'high-performance', stencil: false });

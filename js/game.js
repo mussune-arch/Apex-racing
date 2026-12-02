@@ -804,13 +804,15 @@ export class Game {
     el.classList.toggle('hidden', !on);
   }
 
-  renderMirror() {
+  // force: yükleme ekranındaki ısınmada aynayı görünmese de bir kez çiz (shader'ları önceden derlemek için)
+  renderMirror(force) {
     const S = this.settings, el = document.getElementById('mirror');
-    const show = S.mirror && this.camMode <= 1 && !this.photo && this.state !== 'replay' && this.state !== 'intro' && !document.body.classList.contains('touchmode');
-    if (el) el.classList.toggle('hidden', !show);
+    const show = force || (S.mirror && this.camMode <= 1 && !this.photo && this.state !== 'replay' && this.state !== 'intro' && !document.body.classList.contains('touchmode'));
+    if (el && !force) el.classList.toggle('hidden', !show);
     if (!show || !el) return;
     const r = this.gfx.renderer;
-    const rect = el.getBoundingClientRect();
+    let rect = el.getBoundingClientRect();
+    if (rect.width < 2) rect = { left: 0, bottom: 72, width: 288, height: 72 };
     const H = r.domElement.clientHeight;
     if (!this.mirrorCam) { this.mirrorCam = new THREE.PerspectiveCamera(42, 4, 0.5, 900); }
     const mc = this.mirrorCam, v = this.player.veh;
@@ -821,6 +823,10 @@ export class Game {
     const refl = this.gfx.reflection.uniforms.uReflOn.value;
     this.gfx.reflection.uniforms.uReflOn.value = 0;
     const flipped = this.player.model.root.visible;
+    // far ışığı arabaya bağlı: araba gizlenince ışık da kaybolur, ışık sayısı değişir ve sahnedeki TÜM
+    // malzemeler yeniden derlenirdi (yarış başında büyük donma) → ışığı ayna çizimi boyunca sahneye taşı
+    const hl = this.headlight && this.headlight.parent === this.player.model.root ? this.headlight : null;
+    if (hl) { this.scene.attach(hl); this.scene.attach(hl.target); }
     this.player.model.root.visible = false;
     r.setScissorTest(true);
     r.setScissor(rect.left, H - rect.bottom, rect.width, rect.height);
@@ -830,6 +836,7 @@ export class Game {
     r.setScissorTest(false);
     r.setViewport(0, 0, r.domElement.clientWidth, H);
     this.player.model.root.visible = flipped;
+    if (hl) { this.player.model.root.attach(hl); this.player.model.root.attach(hl.target); }
     this.gfx.reflection.uniforms.uReflOn.value = refl;
   }
 
