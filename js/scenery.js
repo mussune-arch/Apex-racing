@@ -838,15 +838,25 @@ function sakuraGeometry(rand) {
 class Petals {
   constructor(root, count = 2600) {
     const pos = new Float32Array(count * 3), data = new Float32Array(count * 2);
-    for (let i = 0; i < count; i++) { pos.set([(Math.random() - 0.5) * 110, Math.random() * 22, (Math.random() - 0.5) * 110], i * 3); data.set([Math.random() * 6.28, 0.6 + Math.random() * 0.8], i * 2); }
+    const seed = new Float32Array(count);
+    for (let i = 0; i < count; i++) { pos.set([(Math.random() - 0.5) * 110, Math.random() * 22, (Math.random() - 0.5) * 110], i * 3); data.set([Math.random() * 6.28, 0.6 + Math.random() * 0.8], i * 2); seed[i] = i; }
     const g = new THREE.BufferGeometry();
     g.setAttribute('position', new THREE.BufferAttribute(pos, 3));
     g.setAttribute('pdata', new THREE.BufferAttribute(data, 2));
+    g.setAttribute('seed', new THREE.BufferAttribute(seed, 1));
     this.mat = new THREE.ShaderMaterial({
       transparent: true, depthWrite: false,
-      uniforms: { uTime: { value: 0 }, uScale: { value: 500 } },
-      vertexShader: `attribute vec2 pdata; varying float vRot; varying float vShade; uniform float uTime; uniform float uScale;
-        void main(){ vec4 mv = modelViewMatrix * vec4(position, 1.0); gl_Position = projectionMatrix * mv;
+      uniforms: { uTime: { value: 0 }, uScale: { value: 500 }, uCenter: { value: new THREE.Vector2() } },
+      // hareket tamamen GPU'da: süzülme, salınım ve oyuncu çevresinde sarmalama
+      vertexShader: `attribute vec2 pdata; attribute float seed; varying float vRot; varying float vShade; uniform float uTime; uniform float uScale; uniform vec2 uCenter;
+        void main(){
+          vec3 p = position;
+          p.y = mod(p.y - uTime * 0.7 * pdata.y, 22.0);
+          p.x += uTime * 1.2 - cos(uTime * 0.8 + seed);
+          p.z += sin(uTime * 0.6 + seed * 0.3);
+          p.x = uCenter.x + mod(p.x - uCenter.x + 55.0, 110.0) - 55.0;
+          p.z = uCenter.y + mod(p.z - uCenter.y + 55.0, 110.0) - 55.0;
+          vec4 mv = modelViewMatrix * vec4(p, 1.0); gl_Position = projectionMatrix * mv;
           gl_PointSize = 0.16 * pdata.y * uScale / max(1.0, -mv.z); vRot = pdata.x + uTime * (1.5 + pdata.y); vShade = pdata.y; }`,
       fragmentShader: `varying float vRot; varying float vShade;
         void main(){ vec2 c = gl_PointCoord - 0.5; float s = sin(vRot), co = cos(vRot); vec2 r = vec2(c.x * co - c.y * s, c.x * s + c.y * co);
@@ -859,19 +869,8 @@ class Petals {
     this.count = count; this.center = new THREE.Vector3();
   }
   update(dt, t, p) {
-    const a = this.pts.geometry.attributes.position.array, d = this.pts.geometry.attributes.pdata.array;
     this.mat.uniforms.uTime.value = t;
-    const cx = p.x, cz = p.z;
-    for (let i = 0; i < this.count; i++) {
-      const j = i * 3, sp = d[i * 2 + 1];
-      a[j + 1] -= dt * 0.7 * sp;
-      a[j] += dt * (1.2 + Math.sin(t * 0.8 + i) * 0.8);
-      a[j + 2] += dt * Math.cos(t * 0.6 + i * 0.3) * 0.6;
-      if (a[j + 1] < 0) a[j + 1] = 18 + Math.random() * 4;
-      if (a[j] - cx > 55) a[j] -= 110; else if (a[j] - cx < -55) a[j] += 110;
-      if (a[j + 2] - cz > 55) a[j + 2] -= 110; else if (a[j + 2] - cz < -55) a[j + 2] += 110;
-    }
-    this.pts.geometry.attributes.position.needsUpdate = true;
+    this.mat.uniforms.uCenter.value.set(p.x, p.z);
   }
 }
 

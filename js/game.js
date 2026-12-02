@@ -61,7 +61,7 @@ export class Game {
     this.fx = new Effects(this.scene);
     this.fx.setTheme(def.theme);
     this.fx.setTint(cfg.tod);
-    this.fx.camera = this.camera;
+    this.fx.camera = this.camera; this.updateSpeedLines(0, 0, false);
     this.fx.tsmoke.setLighting(this.atmo, cfg.tod);
     this.night = cfg.tod === 'night';
 
@@ -517,7 +517,7 @@ export class Game {
       this.acc -= DT; n++;
     }
     if (n >= 26) this.acc = 0;
-    if (v.nitroActive && !wasNitro) { sfx('nitroStart'); this.app.unlock('nitro'); }
+    if (v.nitroActive && !wasNitro) { sfx('nitroStart'); this.app.unlock('nitro'); this.nitroKick = 1; this.shake = Math.min(1, this.shake + 0.35); this.rumble(0.55, 0.18); }
     const kmhNow = v.speed * 3.6;
     if (kmhNow >= 250) this.app.unlock('speed_250');
     if (kmhNow >= 300) this.app.unlock('speed_300');
@@ -1263,7 +1263,9 @@ export class Game {
     this.camRoll = (this.camRoll || 0) + ((-yawRate * 0.035) - (this.camRoll || 0)) * Math.min(1, dt * 4);
     this.camRoll = Math.max(-0.07, Math.min(0.07, this.camRoll));
 
-    let fov = S.fov + Math.min(18, speed * 0.17) + (v.nitroActive ? 8 : 0);
+    // nitro anı: kısa FOV darbesi ("itme" hissi), sonra sürekli nitro genişlemesine oturur
+    this.nitroKick = Math.max(0, (this.nitroKick || 0) - dt * 2.2);
+    let fov = S.fov + Math.min(18, speed * 0.17) + (v.nitroActive ? 8 : 0) + Math.sin(Math.min(1, 1 - this.nitroKick) * Math.PI) * 7 * (this.nitroKick > 0 ? 1 : 0);
     if (this.finishCam && this.state === 'finished') {
       // bitiş: aracın etrafında yavaş yörünge çekimi
       const F = this.finishCam; F.t += dt;
@@ -1329,33 +1331,46 @@ export class Game {
     this.updateSpeedLines(dt, speed, v.nitroActive);
   }
 
+  // hız çizgileri: tamamı GPU'da (her çizgi kendi tohumundan konumunu shader'da hesaplar)
   updateSpeedLines(dt, speed, nitro) {
     if (!this.speedLines) {
-      const N = 160;
+      const N = 220;
       const g = new THREE.BufferGeometry();
-      const pos = new Float32Array(N * 6);
+      const pos = new Float32Array(N * 6), seed = new Float32Array(N * 2 * 4);
+      for (let i = 0; i < N; i++) {
+        const a = Math.random() * 6.283, r = 1.5 + Math.pow(Math.random(), 0.7) * 4.2, z0 = Math.random() * 64, w = 0.6 + Math.random() * 0.8;
+        for (let e = 0; e < 2; e++) seed.set([a, r, z0, e === 0 ? w : -w], (i * 2 + e) * 4);
+      }
       g.setAttribute('position', new THREE.BufferAttribute(pos, 3));
-      const m = new THREE.LineBasicMaterial({ color: 0xffffff, transparent: true, opacity: 0, blending: THREE.AdditiveBlending, depthWrite: false, fog: false });
-      const ls = new THREE.LineSegments(g, m); ls.frustumCulled = false; ls.renderOrder = 10;
-      this.speedLines = { ls, N, seeds: Array.from({ length: N }, () => ({ a: Math.random() * 6.283, r: 1.6 + Math.random() * 3.5, z: -Math.random() * 60 })) };
+      g.setAttribute('seed', new THREE.BufferAttribute(seed, 4));
+      const m = new THREE.ShaderMaterial({
+        transparent: true, depthWrite: false, depthTest: false, blending: THREE.AdditiveBlending, fog: false,
+        uniforms: { uTravel: { value: 0 }, uLen: { value: 2 }, uOp: { value: 0 }, uCol: { value: new THREE.Color(1, 1, 1) } },
+        vertexShader: `attribute vec4 seed; uniform float uTravel, uLen; varying float vT; varying float vW;
+          void main(){
+            float head = seed.w > 0.0 ? 1.0 : 0.0; float w = abs(seed.w);
+            float z = -66.0 + mod(seed.z + uTravel * w, 64.0);
+            z -= (1.0 - head) * uLen * w;
+            vec3 p = vec3(cos(seed.x) * seed.y, sin(seed.x) * seed.y * 0.62, z);
+            vT = head; vW = smoothstep(-66.0, -40.0, z) * (1.0 - smoothstep(-6.0, -2.0, z));
+            gl_Position = projectionMatrix * modelViewMatrix * vec4(p, 1.0);
+          }`,
+        fragmentShader: `uniform float uOp; uniform vec3 uCol; varying float vT; varying float vW;
+          void main(){ float a = uOp * vT * vW; gl_FragColor = vec4(uCol * a, a); }`,
+      });
+      const ls = new THREE.LineSegments(g, m); ls.frustumCulled = false; ls.renderOrder = 10; ls.visible = false;
+      this.speedLines = { ls, N };
       this.camera.add(ls);
       this.scene.add(this.camera);
     }
-    const SL = this.speedLines;
-    const amt = Math.max(0, Math.min(1, (speed - 33) / 35)) * 0.32 + (nitro ? 0.3 : 0);
-    SL.ls.material.opacity += (amt - SL.ls.material.opacity) * Math.min(1, dt * 5);
-    SL.ls.visible = SL.ls.material.opacity > 0.01 && this.camMode <= 1;
+    const SL = this.speedLines, U = SL.ls.material.uniforms;
+    const amt = Math.max(0, Math.min(1, (speed - 30) / 38)) * 0.34 + (nitro ? 0.34 : 0);
+    U.uOp.value += (amt - U.uOp.value) * Math.min(1, dt * 5);
+    SL.ls.visible = U.uOp.value > 0.01 && this.camMode <= 1;
     if (!SL.ls.visible) return;
-    const a = SL.ls.geometry.attributes.position.array;
-    const len = 1.5 + speed * 0.06 + (nitro ? 2 : 0);
-    for (let i = 0; i < SL.N; i++) {
-      const sd = SL.seeds[i];
-      sd.z += speed * dt * 1.4;
-      if (sd.z > -1) { sd.z = -40 - Math.random() * 25; sd.a = Math.random() * 6.283; sd.r = 1.6 + Math.random() * 3.5; }
-      const x = Math.cos(sd.a) * sd.r, y = Math.sin(sd.a) * sd.r * 0.6;
-      a.set([x, y, sd.z, x, y, sd.z - len], i * 6);
-    }
-    SL.ls.geometry.attributes.position.needsUpdate = true;
+    U.uTravel.value += speed * dt * 1.4;
+    U.uLen.value = 1.5 + speed * 0.07 + (nitro ? 2.5 : 0);
+    U.uCol.value.setRGB(nitro ? 0.55 : 1, nitro ? 0.78 : 1, 1);
   }
   cineDistance(v) { return this.tvPos ? this.tvPos.distanceTo(v.pos) : 999; }
 

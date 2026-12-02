@@ -5,35 +5,63 @@ import * as THREE from 'three';
 import * as TX from './textures.js';
 import { TireSmoke } from './smoke.js';
 
+// ------------------------------------------------------------
+//  GPU parçacıkları: hareket tamamen vertex shader'da analitik hesaplanır.
+//  CPU her karede binlerce parçacığı dolaşmaz; sadece yeni doğanları yazar
+//  ve yalnızca değişen aralığı GPU'ya yükler.
+// ------------------------------------------------------------
+class DirtyRange {
+  constructor() { this.lo = Infinity; this.hi = -1; }
+  mark(i) { if (i < this.lo) this.lo = i; if (i > this.hi) this.hi = i; }
+  flush(attrs, itemSizes) {
+    if (this.hi < 0) return;
+    for (let k = 0; k < attrs.length; k++) { const a = attrs[k], n = itemSizes[k]; a.clearUpdateRanges(); a.addUpdateRange(this.lo * n, (this.hi - this.lo + 1) * n); a.needsUpdate = true; }
+    this.lo = Infinity; this.hi = -1;
+  }
+}
+
 export class Particles {
   constructor(max, opts) {
     this.max = max;
     this.opts = opts;
     const g = new THREE.BufferGeometry();
-    this.pos = new Float32Array(max * 3);
-    this.data = new Float32Array(max * 4); // boyut, alfa, dönüş, renkKatsayı
-    this.vel = new Float32Array(max * 3);
-    this.life = new Float32Array(max);
-    this.maxLife = new Float32Array(max);
-    this.grow = new Float32Array(max);
-    g.setAttribute('position', new THREE.BufferAttribute(this.pos, 3));
-    g.setAttribute('pdata', new THREE.BufferAttribute(this.data, 4));
+    this.a0 = new Float32Array(max * 4); // x y z doğumZamanı
+    this.a1 = new Float32Array(max * 4); // vx vy vz ömür
+    this.a2 = new Float32Array(max * 4); // boyut büyüme dönüş renkKatsayı
+    for (let i = 0; i < max; i++) { this.a0[i * 4 + 3] = -1e6; this.a1[i * 4 + 3] = 0.001; }
+    this.A0 = new THREE.BufferAttribute(this.a0, 4); this.A1 = new THREE.BufferAttribute(this.a1, 4); this.A2 = new THREE.BufferAttribute(this.a2, 4);
+    for (const a of [this.A0, this.A1, this.A2]) a.setUsage(THREE.DynamicDrawUsage);
+    // konum özniteliği three'nin sınır kutusu/çizim sayısı için (sabit)
+    g.setAttribute('position', new THREE.BufferAttribute(new Float32Array(max * 3), 3));
+    g.setAttribute('a0', this.A0); g.setAttribute('a1', this.A1); g.setAttribute('a2', this.A2);
     this.geo = g;
+    this.dirty = new DirtyRange();
+    this.time = 0;
     this.mat = new THREE.ShaderMaterial({
       transparent: true, depthWrite: false,
       blending: opts.additive ? THREE.AdditiveBlending : THREE.NormalBlending,
       uniforms: {
         map: { value: opts.map }, uColor: { value: new THREE.Color(opts.color || 0xffffff) },
         uScale: { value: 600 }, fogColor: { value: new THREE.Color() }, fogDensity: { value: 0 },
+        uTime: { value: 0 }, uDrag: { value: opts.drag || 0 }, uGrav: { value: opts.gravity || 0 }, uAlpha: { value: opts.alpha || 1 }, uFadeIn: { value: opts.fadeIn ? 1 : 0 },
       },
       vertexShader: `
-        attribute vec4 pdata; varying float vA; varying float vRot; varying float vK; varying float vFog;
-        uniform float uScale; uniform float fogDensity;
+        attribute vec4 a0; attribute vec4 a1; attribute vec4 a2;
+        varying float vA; varying float vRot; varying float vK; varying float vFog;
+        uniform float uScale, fogDensity, uTime, uDrag, uGrav, uAlpha, uFadeIn;
         void main(){
-          vec4 mv = modelViewMatrix * vec4(position, 1.0);
+          float age = uTime - a0.w, life = a1.w;
+          if (age < 0.0 || age >= life) { gl_Position = vec4(2.0, 2.0, 2.0, 1.0); gl_PointSize = 0.0; vA = 0.0; vRot = 0.0; vK = 0.0; vFog = 0.0; return; }
+          float u = age / life;
+          float e = uDrag > 0.0 ? (1.0 - exp(-uDrag * age)) / uDrag : age;
+          vec3 p = a0.xyz + a1.xyz * e;
+          p.y += uDrag > 0.0 ? uGrav / uDrag * (age - e) : 0.5 * uGrav * age * age;
+          if (uGrav < 0.0) p.y = max(p.y, 0.05);
+          vec4 mv = modelViewMatrix * vec4(p, 1.0);
           gl_Position = projectionMatrix * mv;
-          gl_PointSize = pdata.x * uScale / max(0.5, -mv.z);
-          vA = pdata.y; vRot = pdata.z; vK = pdata.w;
+          gl_PointSize = (a2.x + a2.y * age) * uScale / max(0.5, -mv.z);
+          vA = (uFadeIn > 0.5 ? min(1.0, u * 8.0) : 1.0) * (1.0 - u) * uAlpha;
+          vRot = a2.z + age * 0.5; vK = a2.w;
           float d = -mv.z; vFog = 1.0 - exp(-fogDensity * fogDensity * d * d);
         }`,
       fragmentShader: `
@@ -54,34 +82,22 @@ export class Particles {
     this.points.frustumCulled = false;
     this.points.renderOrder = 5;
     this.cursor = 0;
-    for (let i = 0; i < max; i++) this.pos[i * 3 + 1] = -1000;
   }
   spawn(x, y, z, vx, vy, vz, size, life, grow = 1, k = 1) {
     const i = this.cursor; this.cursor = (this.cursor + 1) % this.max;
-    this.pos[i * 3] = x; this.pos[i * 3 + 1] = y; this.pos[i * 3 + 2] = z;
-    this.vel[i * 3] = vx; this.vel[i * 3 + 1] = vy; this.vel[i * 3 + 2] = vz;
-    this.life[i] = life; this.maxLife[i] = life; this.grow[i] = grow;
-    this.data[i * 4] = size; this.data[i * 4 + 1] = 0; this.data[i * 4 + 2] = Math.random() * 6.28; this.data[i * 4 + 3] = k;
+    const j = i * 4;
+    this.a0[j] = x; this.a0[j + 1] = y; this.a0[j + 2] = z; this.a0[j + 3] = this.time;
+    this.a1[j] = vx; this.a1[j + 1] = vy; this.a1[j + 2] = vz; this.a1[j + 3] = Math.max(0.001, life);
+    this.a2[j] = size; this.a2[j + 1] = grow; this.a2[j + 2] = Math.random() * 6.28; this.a2[j + 3] = k;
+    this.dirty.mark(i);
   }
+  clear() { for (let i = 0; i < this.max; i++) this.a0[i * 4 + 3] = -1e6; this.dirty.mark(0); this.dirty.mark(this.max - 1); }
   update(dt, scene) {
-    const o = this.opts;
-    if (scene && scene.fog) { this.mat.uniforms.fogColor.value.copy(scene.fog.color); this.mat.uniforms.fogDensity.value = scene.fog.density || 0; }
-    for (let i = 0; i < this.max; i++) {
-      if (this.life[i] <= 0) { if (this.data[i * 4 + 1] !== 0) { this.data[i * 4 + 1] = 0; this.pos[i * 3 + 1] = -1000; } continue; }
-      this.life[i] -= dt;
-      const t = 1 - this.life[i] / this.maxLife[i];
-      const j = i * 3;
-      this.vel[j + 1] += (o.gravity || 0) * dt;
-      const drag = 1 - (o.drag || 0) * dt;
-      this.vel[j] *= drag; this.vel[j + 1] *= drag; this.vel[j + 2] *= drag;
-      this.pos[j] += this.vel[j] * dt; this.pos[j + 1] += this.vel[j + 1] * dt; this.pos[j + 2] += this.vel[j + 2] * dt;
-      if (this.pos[j + 1] < 0.05 && o.gravity < 0) { this.pos[j + 1] = 0.05; this.vel[j + 1] *= -0.3; }
-      this.data[i * 4] += this.grow[i] * dt;
-      this.data[i * 4 + 1] = (o.fadeIn ? Math.min(1, t * 8) : 1) * (1 - t) * (o.alpha || 1);
-      this.data[i * 4 + 2] += dt * 0.5;
-    }
-    this.geo.attributes.position.needsUpdate = true;
-    this.geo.attributes.pdata.needsUpdate = true;
+    this.time += dt;
+    const u = this.mat.uniforms;
+    u.uTime.value = this.time;
+    if (scene && scene.fog) { u.fogColor.value.copy(scene.fog.color); u.fogDensity.value = scene.fog.density || 0; }
+    this.dirty.flush([this.A0, this.A1, this.A2], [4, 4, 4]);
   }
 }
 
@@ -108,6 +124,8 @@ export class Skidmarks {
     this.mesh.renderOrder = 1;
     this.cursor = 0;
     this.last = new Map();
+    this.range = new DirtyRange();
+    for (const a of [g.attributes.position, g.attributes.alpha]) a.setUsage(THREE.DynamicDrawUsage);
   }
   add(id, x, z, dirx, dirz, width, a) {
     const prev = this.last.get(id);
@@ -125,7 +143,7 @@ export class Skidmarks {
         p[v + 6] = L[0]; p[v + 7] = y; p[v + 8] = L[1];
         p[v + 9] = Rr[0]; p[v + 10] = y; p[v + 11] = Rr[1];
         const al = this.alpha; al[i * 4] = prev.a; al[i * 4 + 1] = prev.a; al[i * 4 + 2] = a; al[i * 4 + 3] = a;
-        this.dirty = true;
+        this.range.mark(i);
       }
     }
     if (a <= 0.02) { this.last.delete(id); return; }
@@ -133,12 +151,10 @@ export class Skidmarks {
   }
   break(id) { this.last.delete(id); }
   update() {
-    if (!this.dirty) return;
-    this.mesh.geometry.attributes.position.needsUpdate = true;
-    this.mesh.geometry.attributes.alpha.needsUpdate = true;
-    this.dirty = false;
+    const ga = this.mesh.geometry.attributes;
+    this.range.flush([ga.position, ga.alpha], [12, 4]);
   }
-  clear() { for (let i = 0; i < this.pos.length; i += 3) this.pos[i + 1] = -100; this.dirty = true; this.last.clear(); }
+  clear() { for (let i = 0; i < this.pos.length; i += 3) this.pos[i + 1] = -100; this.range.mark(0); this.range.mark(this.max - 1); this.last.clear(); }
 }
 
 // ------------------------------------------------------------
@@ -150,34 +166,48 @@ export class Streaks {
     const g = new THREE.InstancedBufferGeometry();
     g.setAttribute('corner', new THREE.Float32BufferAttribute([-1, 0, 1, 0, -1, 1, 1, 1], 2));
     g.setIndex([0, 1, 2, 2, 1, 3]);
-    this.p = new Float32Array(max * 3); this.v = new Float32Array(max * 3); this.d = new Float32Array(max * 2); this.c = new Float32Array(max * 3);
-    this.life = new Float32Array(max); this.maxLife = new Float32Array(max); this.size = new Float32Array(max); this.grav = new Float32Array(max); this.drag = new Float32Array(max);
-    for (let i = 0; i < max; i++) this.p[i * 3 + 1] = -1000;
-    this.aP = new THREE.InstancedBufferAttribute(this.p, 3); this.aV = new THREE.InstancedBufferAttribute(this.v, 3);
-    this.aD = new THREE.InstancedBufferAttribute(this.d, 2); this.aC = new THREE.InstancedBufferAttribute(this.c, 3);
+    this.p = new Float32Array(max * 4); // x y z doğum
+    this.v = new Float32Array(max * 4); // vx vy vz ömür
+    this.d = new Float32Array(max * 4); // boyut yerçekimi sürtünme -
+    this.c = new Float32Array(max * 3);
+    for (let i = 0; i < max; i++) { this.p[i * 4 + 3] = -1e6; this.v[i * 4 + 3] = 0.001; }
+    this.aP = new THREE.InstancedBufferAttribute(this.p, 4); this.aV = new THREE.InstancedBufferAttribute(this.v, 4);
+    this.aD = new THREE.InstancedBufferAttribute(this.d, 4); this.aC = new THREE.InstancedBufferAttribute(this.c, 3);
     for (const a of [this.aP, this.aV, this.aD, this.aC]) a.setUsage(THREE.DynamicDrawUsage);
     g.setAttribute('iPos', this.aP); g.setAttribute('iVel', this.aV); g.setAttribute('iData', this.aD); g.setAttribute('iCol', this.aC);
     g.instanceCount = max;
     this.geo = g;
+    this.range = new DirtyRange();
+    this.time = 0;
     this.mat = new THREE.ShaderMaterial({
       transparent: true, depthWrite: false, blending: THREE.AdditiveBlending, side: THREE.DoubleSide,
-      uniforms: { uStretch: { value: opts.stretch || 0.05 }, uRes: { value: new THREE.Vector2(1920, 1080) }, uScale: { value: 600 }, uBoost: { value: opts.boost || 2.5 } },
+      uniforms: { uStretch: { value: opts.stretch || 0.05 }, uRes: { value: new THREE.Vector2(1920, 1080) }, uScale: { value: 600 }, uBoost: { value: opts.boost || 2.5 }, uTime: { value: 0 } },
       vertexShader: `
-        attribute vec2 corner; attribute vec3 iPos; attribute vec3 iVel; attribute vec2 iData; attribute vec3 iCol;
-        uniform float uStretch, uScale; uniform vec2 uRes;
+        attribute vec2 corner; attribute vec4 iPos; attribute vec4 iVel; attribute vec4 iData; attribute vec3 iCol;
+        uniform float uStretch, uScale, uTime; uniform vec2 uRes;
         varying float vA; varying vec2 vUv; varying vec3 vCol;
         void main(){
-          vec4 h = projectionMatrix * modelViewMatrix * vec4(iPos, 1.0);
-          vec4 t = projectionMatrix * modelViewMatrix * vec4(iPos - iVel * uStretch, 1.0);
-          if (h.w < 0.05 || t.w < 0.05 || iData.y <= 0.0) { gl_Position = vec4(2.0, 2.0, 2.0, 1.0); vA = 0.0; return; }
-          vec2 hs = h.xy / h.w, ts = t.xy / t.w;
+          float age = uTime - iPos.w, life = iVel.w;
+          if (age < 0.0 || age >= life) { gl_Position = vec4(2.0, 2.0, 2.0, 1.0); vA = 0.0; vUv = vec2(0.0); vCol = vec3(0.0); return; }
+          float g = iData.y, k = max(0.001, iData.z);
+          float ek = exp(-k * age), e = (1.0 - ek) / k;
+          vec3 pos = iPos.xyz + iVel.xyz * e; pos.y += g / k * (age - e);
+          vec3 vel = iVel.xyz * ek; vel.y += g / k * (1.0 - ek);
+          if (pos.y < 0.03) { pos.y = 0.03; vel.y = 0.0; vel.xz *= 0.6; }
+          float t = 1.0 - age / life;
+          float alpha = t < 0.3 ? t / 0.3 : 1.0;
+          float size = iData.x * (0.5 + 0.5 * t);
+          vec4 h = projectionMatrix * modelViewMatrix * vec4(pos, 1.0);
+          vec4 tl = projectionMatrix * modelViewMatrix * vec4(pos - vel * uStretch, 1.0);
+          if (h.w < 0.05 || tl.w < 0.05) { gl_Position = vec4(2.0, 2.0, 2.0, 1.0); vA = 0.0; vUv = vec2(0.0); vCol = vec3(0.0); return; }
+          vec2 hs = h.xy / h.w, ts = tl.xy / tl.w;
           vec2 dd = (hs - ts) * uRes; float L = length(dd);
           vec2 dir = L > 0.001 ? dd / L : vec2(0.0, 1.0); vec2 n = vec2(-dir.y, dir.x);
-          vec4 p = mix(t, h, corner.y);
-          float wpx = max(1.2, iData.x * uScale / p.w);
+          vec4 p = mix(tl, h, corner.y);
+          float wpx = max(1.2, size * uScale / p.w);
           p.xy += (n * corner.x + dir * (corner.y * 2.0 - 1.0)) * wpx * 2.0 / uRes * p.w;
           gl_Position = p;
-          vA = iData.y; vUv = vec2(corner.x * 0.5 + 0.5, corner.y); vCol = iCol;
+          vA = alpha; vUv = vec2(corner.x * 0.5 + 0.5, corner.y); vCol = iCol;
         }`,
       fragmentShader: `
         uniform float uBoost; varying float vA; varying vec2 vUv; varying vec3 vCol;
@@ -190,33 +220,21 @@ export class Streaks {
         }`,
     });
     this.mesh = new THREE.Mesh(g, this.mat); this.mesh.frustumCulled = false; this.mesh.renderOrder = 6;
-    this.cursor = 0; this.alive = 0;
+    this.cursor = 0;
   }
   spawn(x, y, z, vx, vy, vz, size, life, color, grav = -12, drag = 0.4) {
     const i = this.cursor; this.cursor = (this.cursor + 1) % this.max;
-    const j = i * 3;
-    this.p[j] = x; this.p[j + 1] = y; this.p[j + 2] = z; this.v[j] = vx; this.v[j + 1] = vy; this.v[j + 2] = vz;
-    this.c[j] = color.r; this.c[j + 1] = color.g; this.c[j + 2] = color.b;
-    this.life[i] = life; this.maxLife[i] = life; this.size[i] = size; this.grav[i] = grav; this.drag[i] = drag;
-    this.d[i * 2] = size; this.d[i * 2 + 1] = 1;
-    this.dirty = true;
+    const j = i * 4;
+    this.p[j] = x; this.p[j + 1] = y; this.p[j + 2] = z; this.p[j + 3] = this.time;
+    this.v[j] = vx; this.v[j + 1] = vy; this.v[j + 2] = vz; this.v[j + 3] = Math.max(0.001, life);
+    this.d[j] = size; this.d[j + 1] = grav; this.d[j + 2] = drag;
+    this.c[i * 3] = color.r; this.c[i * 3 + 1] = color.g; this.c[i * 3 + 2] = color.b;
+    this.range.mark(i);
   }
+  clear() { for (let i = 0; i < this.max; i++) this.p[i * 4 + 3] = -1e6; this.range.mark(0); this.range.mark(this.max - 1); }
   update(dt) {
-    let any = false;
-    for (let i = 0; i < this.max; i++) {
-      if (this.life[i] <= 0) { if (this.d[i * 2 + 1] !== 0) { this.d[i * 2 + 1] = 0; any = true; } continue; }
-      any = true;
-      this.life[i] -= dt;
-      const j = i * 3, k = 1 - this.drag[i] * dt;
-      this.v[j + 1] += this.grav[i] * dt;
-      this.v[j] *= k; this.v[j + 1] *= k; this.v[j + 2] *= k;
-      this.p[j] += this.v[j] * dt; this.p[j + 1] += this.v[j + 1] * dt; this.p[j + 2] += this.v[j + 2] * dt;
-      if (this.p[j + 1] < 0.03 && this.v[j + 1] < 0) { this.p[j + 1] = 0.03; this.v[j + 1] *= -0.35; this.v[j] *= 0.6; this.v[j + 2] *= 0.6; }
-      const t = this.life[i] / this.maxLife[i];
-      this.d[i * 2 + 1] = t < 0.3 ? t / 0.3 : 1;
-      this.d[i * 2] = this.size[i] * (0.5 + 0.5 * t);
-    }
-    if (any || this.dirty) { this.aP.needsUpdate = true; this.aV.needsUpdate = true; this.aD.needsUpdate = true; this.aC.needsUpdate = true; this.dirty = false; }
+    this.time += dt; this.mat.uniforms.uTime.value = this.time;
+    this.range.flush([this.aP, this.aV, this.aD, this.aC], [4, 4, 4, 3]);
   }
 }
 
@@ -465,6 +483,25 @@ export class Effects {
       this.streaks.spawn(c.x, c.y, c.z, Math.cos(a) * s * sp, u * sp, Math.sin(a) * s * sp, 0.05, 1.4 + Math.random() * 0.6, col, -3, 1.4);
     }
     this.sparks.spawn(c.x, c.y, c.z, 0, 0, 0, 6, 0.25, 0);
+  }
+  // yükleme sırasında her efekt türünden birer tane üret (shader'lar derlensin)
+  warmup(pos) {
+    const p = _p.set(pos.x, pos.y + 0.5, pos.z), v = _pv.set(0, 0, 0);
+    for (const ps of this.pointSystems) ps.spawn(p.x, p.y, p.z, 0, 0, 0, 0.3, 1, 0, 1);
+    this.streaks.spawn(p.x, p.y, p.z, 1, 1, 1, 0.03, 1, HOT);
+    this.debris.spawn(p, v, 0.1, HOT, 1);
+    this.confetti.burst(p, 4, 1, 1);
+    this.tsmoke.puff(p, 2, 0.5);
+    this.debris.update(0.001); this.confetti.update(0.001, 0); this.tsmoke.update(0.001, this.camera, this.scene);
+  }
+  clearAll() {
+    for (const ps of this.pointSystems) ps.clear();
+    this.streaks.clear();
+    for (const it of this.debris.items) it.life = Math.min(it.life, 0.0001);
+    for (const it of this.confetti.items) it.life = Math.min(it.life, 0.0001);
+    this.debris.active = true; this.confetti.active = true;
+    this.debris.update(0.001); this.confetti.update(0.001, 0);
+    this.tsmoke.clear();
   }
   update(dt) {
     this.time += dt;

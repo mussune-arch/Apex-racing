@@ -17,13 +17,14 @@ export function hit(code) { if (pressed.has(code)) { pressed.delete(code); retur
 export function clearHits() { pressed.clear(); }
 
 // ---------- dokunmatik
-export const touch = { left: 0, right: 0, gas: 0, brake: 0, hb: 0, nitro: 0, taps: new Set(), active: false };
+// analog: kaydırma/eğim direksiyonu (steer -1..1); autoGas: otomatik gaz (fren basılı değilken)
+export const touch = { left: 0, right: 0, gas: 0, brake: 0, hb: 0, nitro: 0, taps: new Set(), active: false, analog: false, steer: 0, autoGas: false, steerRate: 9 };
 export function isTouch() { return ('ontouchstart' in window) || navigator.maxTouchPoints > 0; }
 export function bindTouch(root) {
   if (!root) return;
   const set = (el, v) => {
     const k = el.dataset.k;
-    if (['pause', 'cam', 'reset'].includes(k)) { if (v) touch.taps.add(k); }
+    if (['pause', 'cam', 'reset', 'rewind'].includes(k)) { if (v) touch.taps.add(k); }
     else touch[k] = v;
     el.classList.toggle('on', !!v);
   };
@@ -75,19 +76,27 @@ export class Controller {
     out.lights = hit('KeyL');
 
     if (touch.active) {
-      const tt = (touch.right ? 1 : 0) - (touch.left ? 1 : 0);
-      if (tt !== 0 || target === 0) {
-        const d2 = tt - this.tsteer;
-        this.tsteer = (this.tsteer || 0) + Math.sign(d2) * Math.min(Math.abs(d2), (tt === 0 ? 7 : 4.6) * dt);
-        if (tt !== 0 || Math.abs(this.tsteer) > 0.01) out.steer = this.tsteer;
+      if (touch.analog) {
+        // kaydırma / eğim: hedefe hızlı ama yumuşak yaklaş
+        const d2 = touch.steer - (this.tsteer || 0);
+        this.tsteer = (this.tsteer || 0) + Math.sign(d2) * Math.min(Math.abs(d2), touch.steerRate * dt);
+        if (target === 0) { out.steer = this.tsteer; out.analog = true; }
+      } else {
+        const tt = (touch.right ? 1 : 0) - (touch.left ? 1 : 0);
+        if (tt !== 0 || target === 0) {
+          const d2 = tt - this.tsteer;
+          this.tsteer = (this.tsteer || 0) + Math.sign(d2) * Math.min(Math.abs(d2), (tt === 0 ? 7 : 4.6) * dt);
+          if (tt !== 0 || Math.abs(this.tsteer) > 0.01) out.steer = this.tsteer;
+        }
       }
-      if (touch.gas) out.throttle = 1;
+      if (touch.gas || (touch.autoGas && !touch.brake)) out.throttle = 1;
       if (touch.brake) out.brake = 1;
       if (touch.hb) out.handbrake = 1;
       if (touch.nitro) out.nitro = true;
       if (touch.taps.has('pause')) out.pause = true;
       if (touch.taps.has('cam')) out.camera = true;
       if (touch.taps.has('reset')) out.reset = true;
+      if (touch.taps.has('rewind')) out.rewind = true;
       touch.taps.clear();
     }
     const p = pad();

@@ -15,13 +15,14 @@ export class HUD {
     this.speedo = $('speedo'); this.sctx = this.speedo.getContext('2d');
     this.map = $('minimap'); this.mctx = this.map.getContext('2d');
     this.msgT = 0; this.lastBoard = '';
+    if (document.fonts && document.fonts.ready) document.fonts.ready.then(() => { this._sKey = null; });
     const dpr = Math.min(2, window.devicePixelRatio || 1);
     for (const c of [this.speedo, this.map]) { const w = c.width, h = c.height; c.width = w * dpr; c.height = h * dpr; c.getContext('2d').setTransform(dpr, 0, 0, dpr, 0, 0); c._w = w; c._h = h; }
   }
   show(on) {
     this.el.classList.toggle('hidden', !on);
     const t = document.getElementById('touch');
-    const tm = on && (('ontouchstart' in window) || navigator.maxTouchPoints > 0);
+    const tm = on && (document.body.classList.contains('m') || ('ontouchstart' in window) || navigator.maxTouchPoints > 0);
     if (t) t.classList.toggle('hidden', !tm);
     document.body.classList.toggle('touchmode', !!tm);
   }
@@ -64,13 +65,61 @@ export class HUD {
     if (this.msgT > 0) { this.msgT -= dt; if (this.msgT <= 0) $('msg').classList.remove('show'); }
     const pe = $('hPos'), pv = String(d.pos ?? '-');
     if (pe.textContent !== pv) { pe.textContent = pv; pe.classList.remove('bump'); void pe.offsetWidth; pe.classList.add('bump'); }
-    $('hPosOf').textContent = d.posOf ? '/' + d.posOf : '';
-    $('hLap').textContent = d.lapText;
-    $('hTime').textContent = fmtTime(d.time);
-    $('hBest').textContent = fmtTime(d.best);
+    // DOM'a yalnızca değer değişince yaz (her karede stil/düzen yeniden hesaplanmasın)
+    this.setText('hPosOf', d.posOf ? '/' + d.posOf : '');
+    this.setText('hLap', d.lapText);
+    this.tT = (this.tT || 0) + dt;
+    if (this.tT >= 0.05 || !d.time) { this.tT = 0; this.setText('hTime', fmtTime(d.time)); }
+    this.setText('hBest', fmtTime(d.best));
     if (d.board !== this.lastBoard) { $('hBoard').innerHTML = d.board; this.lastBoard = d.board; }
-    this.drawSpeedo(d);
-    this.drawMap(d);
+    // göstergeler ~30 Hz, harita ~15 Hz (canvas 2D çizimi pahalı)
+    this.sT = (this.sT || 0) + dt; this.mT = (this.mT || 0) + dt;
+    if (this.sT >= 1 / 32) { this.sT = 0; this.drawSpeedo(d); }
+    if (this.mT >= 1 / 15) { this.mT = 0; this.drawMap(d); }
+  }
+  setText(id, v) {
+    const c = this._txt || (this._txt = {});
+    if (c[id] === v) return;
+    c[id] = v; const el = this._els ? this._els[id] : null;
+    (el || ((this._els || (this._els = {}))[id] = $(id))).textContent = v;
+  }
+
+  // gösterge: sabit kısımlar (arka plan, çentikler, rakamlar) bir kez çizilip önbelleğe alınır
+  speedoStatic(W, H, cx, cy, R, redline) {
+    const key = W + '|' + H + '|' + redline;
+    if (this._sKey === key) return this._sCan;
+    const dpr = this.speedo.width / W;
+    const c = document.createElement('canvas'); c.width = this.speedo.width; c.height = this.speedo.height;
+    const g = c.getContext('2d'); g.setTransform(dpr, 0, 0, dpr, 0, 0);
+    const a0 = Math.PI * 0.75, a1 = Math.PI * 2.25;
+    const bg = g.createRadialGradient(cx, cy, R * 0.2, cx, cy, R * 1.15);
+    bg.addColorStop(0, 'rgba(10,12,20,0.75)'); bg.addColorStop(1, 'rgba(10,12,20,0.0)');
+    g.fillStyle = bg; g.beginPath(); g.arc(cx, cy, R * 1.15, 0, Math.PI * 2); g.fill();
+    g.lineCap = 'butt'; g.lineWidth = 12; g.strokeStyle = 'rgba(255,255,255,0.08)';
+    g.beginPath(); g.arc(cx, cy, R, a0, a1); g.stroke();
+    const redA = a0 + (a1 - a0) * 0.86;
+    g.strokeStyle = 'rgba(255,60,60,0.35)'; g.beginPath(); g.arc(cx, cy, R, redA, a1); g.stroke();
+    const maxK = Math.ceil(redline / 1000);
+    g.fillStyle = '#cfd6e6'; g.font = '600 13px Rajdhani'; g.textAlign = 'center'; g.textBaseline = 'middle';
+    for (let k = 0; k <= maxK; k++) {
+      const a = a0 + (a1 - a0) * (k * 1000 / redline);
+      if (a > a1 + 0.01) break;
+      g.strokeStyle = 'rgba(255,255,255,0.6)'; g.lineWidth = 2;
+      g.beginPath(); g.moveTo(cx + Math.cos(a) * (R - 18), cy + Math.sin(a) * (R - 18)); g.lineTo(cx + Math.cos(a) * (R - 9), cy + Math.sin(a) * (R - 9)); g.stroke();
+      g.fillText(k, cx + Math.cos(a) * (R - 30), cy + Math.sin(a) * (R - 30));
+    }
+    this._sKey = key; this._sCan = c;
+    return c;
+  }
+  // parlayan LED: gölge bulanıklığı yerine önceden çizilmiş sprite
+  glowDot(col, r) {
+    const cache = this._dots || (this._dots = {}), key = col + r;
+    if (cache[key]) return cache[key];
+    const S = Math.ceil((r + 10) * 2), c = document.createElement('canvas'); c.width = c.height = S * 2;
+    const g = c.getContext('2d'); g.scale(2, 2);
+    g.shadowColor = col; g.shadowBlur = 10; g.fillStyle = col;
+    g.beginPath(); g.arc(S / 2, S / 2, r, 0, Math.PI * 2); g.fill();
+    cache[key] = c; return c;
   }
 
   drawSpeedo(d) {
@@ -79,30 +128,13 @@ export class HUD {
     const cx = W / 2 + 10, cy = H / 2 + 10, R = W * 0.4;
     const a0 = Math.PI * 0.75, a1 = Math.PI * 2.25;
     const rn = Math.min(1.05, d.rpm / d.redline);
-    // arka plan
-    const bg = g.createRadialGradient(cx, cy, R * 0.2, cx, cy, R * 1.15);
-    bg.addColorStop(0, 'rgba(10,12,20,0.75)'); bg.addColorStop(1, 'rgba(10,12,20,0.0)');
-    g.fillStyle = bg; g.beginPath(); g.arc(cx, cy, R * 1.15, 0, Math.PI * 2); g.fill();
+    g.drawImage(this.speedoStatic(W, H, cx, cy, R, d.redline), 0, 0, W, H);
     // devir yayı
-    g.lineCap = 'butt';
-    g.lineWidth = 12; g.strokeStyle = 'rgba(255,255,255,0.08)';
-    g.beginPath(); g.arc(cx, cy, R, a0, a1); g.stroke();
-    const redA = a0 + (a1 - a0) * 0.86;
-    g.strokeStyle = 'rgba(255,60,60,0.35)'; g.beginPath(); g.arc(cx, cy, R, redA, a1); g.stroke();
-    const grad = g.createLinearGradient(cx - R, cy, cx + R, cy);
-    grad.addColorStop(0, '#00d4ff'); grad.addColorStop(0.7, '#ff2e88'); grad.addColorStop(1, '#ff3030');
-    g.strokeStyle = rn > 0.86 ? (Math.floor(performance.now() / 60) % 2 ? '#ff3030' : '#ffffff') : grad;
+    g.lineCap = 'butt'; g.lineWidth = 12;
+    if (!this._grad) { this._grad = g.createLinearGradient(cx - R, cy, cx + R, cy); this._grad.addColorStop(0, '#00d4ff'); this._grad.addColorStop(0.7, '#ff2e88'); this._grad.addColorStop(1, '#ff3030'); }
+    g.strokeStyle = rn > 0.86 ? (Math.floor(performance.now() / 60) % 2 ? '#ff3030' : '#ffffff') : this._grad;
     g.beginPath(); g.arc(cx, cy, R, a0, a0 + (a1 - a0) * Math.min(1, rn)); g.stroke();
-    // çentikler
-    const maxK = Math.ceil(d.redline / 1000);
-    g.fillStyle = '#cfd6e6'; g.font = '600 13px Rajdhani'; g.textAlign = 'center'; g.textBaseline = 'middle';
-    for (let k = 0; k <= maxK; k++) {
-      const a = a0 + (a1 - a0) * (k * 1000 / d.redline);
-      if (a > a1 + 0.01) break;
-      g.strokeStyle = 'rgba(255,255,255,0.6)'; g.lineWidth = 2;
-      g.beginPath(); g.moveTo(cx + Math.cos(a) * (R - 18), cy + Math.sin(a) * (R - 18)); g.lineTo(cx + Math.cos(a) * (R - 9), cy + Math.sin(a) * (R - 9)); g.stroke();
-      g.fillText(k, cx + Math.cos(a) * (R - 30), cy + Math.sin(a) * (R - 30));
-    }
+    g.textAlign = 'center'; g.textBaseline = 'middle';
     // ibre
     const na = a0 + (a1 - a0) * Math.min(1.02, rn);
     g.strokeStyle = '#ff2e88'; g.lineWidth = 3; g.shadowColor = '#ff2e88'; g.shadowBlur = 10;
@@ -115,10 +147,9 @@ export class HUD {
       const th = start + (0.95 - start) * k / (NL - 1);
       const on = rn >= th;
       const col = k < 4 ? '#3ddc84' : k < 8 ? '#ffc94a' : '#ff3b3b';
-      g.fillStyle = on ? (flash ? '#4aa8ff' : col) : 'rgba(255,255,255,0.07)';
-      if (on) { g.shadowColor = g.fillStyle; g.shadowBlur = 10; }
-      g.beginPath(); g.arc(lx0 + k * (lw + lsp) + lw / 2, ly, lw / 2, 0, Math.PI * 2); g.fill();
-      g.shadowBlur = 0;
+      const x = lx0 + k * (lw + lsp) + lw / 2;
+      if (on) { const sp = this.glowDot(flash ? '#4aa8ff' : col, lw / 2), S = sp.width / 2; g.drawImage(sp, x - S / 2, ly - S / 2, S, S); }
+      else { g.fillStyle = 'rgba(255,255,255,0.07)'; g.beginPath(); g.arc(x, ly, lw / 2, 0, Math.PI * 2); g.fill(); }
     }
     // hız ve vites
     g.fillStyle = '#fff'; g.font = 'italic 900 50px Orbitron'; g.textAlign = 'center';

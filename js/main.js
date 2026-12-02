@@ -15,6 +15,7 @@ import { loadCarKits, carKit } from './carKit.js';
 import { fmtTime } from './hud.js';
 import { clearHits, hit, bindTouch } from './input.js';
 import { Accounts } from './account.js';
+import { initMobile } from './mobile.js';
 import {
   CARS, PARTS, PART_ORDER, TUNE, TRACKS, MODES, PAINT_PRESETS, FINISHES, RIMS,
   loadSave, writeSave, setSaveSlot, carById, trackById, computeSpec, ratingOf, defaultTune,
@@ -67,6 +68,7 @@ class App {
     this.last = performance.now();
     this.loop = this.loop.bind(this);
     this.bindStatic();
+    initMobile(this);
     bindTouch(document.getElementById('touch'));
     this.refreshShowroom();
     this.gfx.setView(this.showroom.scene, this.showroom.camera);
@@ -786,6 +788,16 @@ class App {
           // gizli nesneleri (egzoz alevi, far huzmesi, hasar parçaları…) de derle; ışıklara dokunma
           this.game.scene.traverse(o => { if (!o.visible && !o.isLight && !o.isCamera) { hidden.push(o); o.visible = true; } });
           this.gfx.renderer.compile(this.game.scene, this.game.camera);
+          // ısınma: gerçek boru hattıyla (efekt zinciri, gölge, ayna) bir kare çiz; görüş dışı nesneler ve
+          // anlık efektler (kıvılcım, enkaz, ateş, konfeti) dahil → yarışta yeni shader derlenmesin
+          try {
+            const culled = [];
+            this.game.scene.traverse(o => { if ((o.isMesh || o.isPoints || o.isLine) && o.frustumCulled) { culled.push(o); o.frustumCulled = false; } });
+            this.game.fx.warmup(this.game.player.veh.pos);
+            this.game.render(1 / 60);
+            for (const o of culled) o.frustumCulled = true;
+            this.game.fx.clearAll();
+          } catch (e) { console.warn('ısınma', e); }
           for (const o of hidden) o.visible = false;
           // dokuları da şimdi GPU'ya yükle: giriş sinemasında harita üstünden uçarken takılma olmasın
           const R = this.gfx.renderer, seen = new Set();

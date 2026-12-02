@@ -11,10 +11,11 @@ import { GTAOPass } from 'three/addons/postprocessing/GTAOPass.js';
 import * as TX from './textures.js';
 
 export const QUALITY = {
-  low: { name: 'Düşük', pr: 0.7, shadow: 0, post: false, samples: 0, bloom: false },
-  medium: { name: 'Orta', pr: 0.9, shadow: 1024, post: true, samples: 0, bloom: true },
-  high: { name: 'Yüksek', pr: 1.0, shadow: 2048, post: true, samples: 4, bloom: true },
-  ultra: { name: 'Ultra', pr: 1.25, shadow: 4096, post: true, samples: 4, bloom: true },
+  // mp: en fazla işlenecek piksel (milyon) — yüksek DPI ekranlarda GPU'yu boğmasın
+  low: { name: 'Düşük', pr: 0.7, shadow: 0, post: false, samples: 0, bloom: false, mp: 0.75 },
+  medium: { name: 'Orta', pr: 0.9, shadow: 1024, post: true, samples: 0, bloom: true, mp: 1.3 },
+  high: { name: 'Yüksek', pr: 1.0, shadow: 2048, post: true, samples: 4, bloom: true, mp: 2.3 },
+  ultra: { name: 'Ultra', pr: 1.25, shadow: 4096, post: true, samples: 4, bloom: true, mp: 4.2 },
 };
 
 // ------------------------------------------------------------
@@ -270,14 +271,23 @@ export class Graphics {
     const q = QUALITY[settings.quality] || QUALITY.high;
     this.q = q;
     this.dyn = this.dyn || 1;
-    const pr = Math.min(2, Math.min(window.devicePixelRatio || 1, 2) * q.pr * settings.resScale * this.dyn);
-    this.renderer.setPixelRatio(pr);
+    this.renderer.setPixelRatio(this.pixelRatio());
     this.renderer.shadowMap.enabled = settings.shadows && q.shadow > 0;
     this.shadowSize = settings.rtx ? Math.max(q.shadow, 2048) : q.shadow;
     this.reflection.enabled = settings.rtx && settings.rtxReflections;
     this.reflection.scale = settings.quality === 'ultra' ? 0.6 : 0.45;
     this.dropComposer();
     this.resize();
+  }
+
+  // piksel oranı: kalite × çözünürlük ölçeği × dinamik oran, kalite başına piksel bütçesiyle sınırlı
+  pixelRatio() {
+    const S = this.settings, q = this.q || QUALITY.high;
+    let pr = Math.min(2, Math.min(window.devicePixelRatio || 1, 2) * q.pr * (S ? S.resScale : 1));
+    const css = Math.max(1, window.innerWidth * window.innerHeight);
+    const cap = Math.sqrt((q.mp || 2.3) * 1e6 / css);
+    pr = Math.min(pr, cap);
+    return Math.max(0.35, pr * (this.dyn || 1));
   }
 
   // eski efekt zincirini GPU'dan temizle (önceden sızıyordu)
@@ -291,9 +301,7 @@ export class Graphics {
   // dinamik çözünürlük: zinciri yeniden kurmadan yerinde boyutlandır (shader derlemesi yok → donma yok)
   setDyn(nd) {
     this.dyn = nd;
-    const S = this.settings, q = this.q;
-    const pr = Math.min(2, Math.min(window.devicePixelRatio || 1, 2) * q.pr * S.resScale * this.dyn);
-    this.renderer.setPixelRatio(pr);
+    this.renderer.setPixelRatio(this.pixelRatio());
     this.resize();
   }
 
@@ -306,8 +314,8 @@ export class Graphics {
     const fps = 1 / this.ft;
     let nd = this.dyn;
     // histerezis: düşürmek hızlı, artırmak yavaş (sürekli inip çıkmasın)
-    if (fps < 42 && this.dyn > 0.5) nd = Math.max(0.5, this.dyn - (fps < 25 ? 0.2 : 0.1));
-    else if (fps > 58 && this.dyn < 1 && this.adT > 8) nd = Math.min(1, this.dyn + 0.05);
+    if (fps < 40 && this.dyn > 0.5) nd = Math.max(0.5, this.dyn - (fps < 25 ? 0.2 : 0.1));
+    else if (fps > 57 && this.dyn < 1 && this.adT > 10) nd = Math.min(1, this.dyn + 0.1);
     if (nd !== this.dyn) { this.adT = 0; this.setDyn(nd); }
   }
 
@@ -352,6 +360,7 @@ export class Graphics {
 
   resize() {
     const w = window.innerWidth, h = window.innerHeight;
+    if (this.settings) { const pr = this.pixelRatio(); if (Math.abs(pr - this.renderer.getPixelRatio()) > 0.001) this.renderer.setPixelRatio(pr); }
     this.renderer.setSize(w, h, false);
     if (this.camera) { this.camera.aspect = w / h; this.camera.updateProjectionMatrix(); }
     const size = this.renderer.getDrawingBufferSize(new THREE.Vector2());
@@ -546,23 +555,38 @@ export function buildAtmosphere(gfx, scene, tod, weather, theme) {
   // yağmur parçacıkları
   let rainObj = null;
   let snowObj = null;
+  const weatherTime = { value: 0 };
   if (rain && theme === 'snow') {
     const N = 4000, pos = new Float32Array(N * 3);
     for (let i = 0; i < N; i++) pos.set([(Math.random() - 0.5) * 90, Math.random() * 40, (Math.random() - 0.5) * 90], i * 3);
     const g = new THREE.BufferGeometry(); g.setAttribute('position', new THREE.BufferAttribute(pos, 3));
-    snowObj = new THREE.Points(g, new THREE.PointsMaterial({ color: 0xffffff, size: 0.12, transparent: true, opacity: 0.85, depthWrite: false }));
+    const sm = new THREE.PointsMaterial({ color: 0xffffff, size: 0.12, transparent: true, opacity: 0.85, depthWrite: false });
+    // hareket GPU'da: düşüş + salınım vertex shader'da (CPU her karede 4000 noktayı dolaşmaz)
+    sm.onBeforeCompile = (sh) => {
+      sh.uniforms.uTime = weatherTime;
+      sh.vertexShader = 'uniform float uTime;\n' + sh.vertexShader.replace('#include <begin_vertex>', 'vec3 transformed = position; transformed.y = mod(position.y - uTime * 2.2, 40.0); transformed.x += sin(uTime * 0.9 + position.z * 3.1) * 0.5; transformed.z += cos(uTime * 0.7 + position.x * 2.3) * 0.4;');
+    };
+    sm.customProgramCacheKey = () => 'snowgpu';
+    snowObj = new THREE.Points(g, sm);
     snowObj.frustumCulled = false;
     group.add(snowObj);
   } else if (rain) {
     const N = 7000;
     const geo = new THREE.BufferGeometry();
     const pos = new Float32Array(N * 6);
+    const endA = new Float32Array(N * 2);
     for (let i = 0; i < N; i++) {
-      const x = (Math.random() - 0.5) * 90, y = Math.random() * 40, z = (Math.random() - 0.5) * 90;
-      pos.set([x, y, z, x + 0.04, y - 0.8, z], i * 6);
+      const x = (Math.random() - 0.5) * 90, y = Math.random() * 45, z = (Math.random() - 0.5) * 90;
+      pos.set([x, y, z, x, y, z], i * 6); endA[i * 2 + 1] = 1;
     }
     geo.setAttribute('position', new THREE.BufferAttribute(pos, 3));
+    geo.setAttribute('rEnd', new THREE.BufferAttribute(endA, 1));
     const mat = new THREE.LineBasicMaterial({ color: tod === 'night' ? 0x8a98b0 : 0xc8d2e0, transparent: true, opacity: tod === 'night' ? 0.3 : 0.38, depthWrite: false });
+    mat.onBeforeCompile = (sh) => {
+      sh.uniforms.uTime = weatherTime;
+      sh.vertexShader = 'uniform float uTime; attribute float rEnd;\n' + sh.vertexShader.replace('#include <begin_vertex>', 'vec3 transformed = position; transformed.y = mod(position.y - uTime * 34.0, 45.0) - rEnd * 0.8; transformed.x += (1.0 - rEnd) * 0.04;');
+    };
+    mat.customProgramCacheKey = () => 'raingpu';
     rainObj = new THREE.LineSegments(geo, mat);
     rainObj.frustumCulled = false;
     group.add(rainObj);
@@ -575,22 +599,9 @@ export function buildAtmosphere(gfx, scene, tod, weather, theme) {
       sun.target.position.copy(target);
       sky.uniforms.uTime.value += dt;
       if (camera) sky.mesh.position.copy(camera.position);
-      if (snowObj) {
-        snowObj.position.set(target.x, 0, target.z);
-        const a = snowObj.geometry.attributes.position.array, tt = sky.uniforms.uTime.value;
-        for (let i = 0; i < a.length; i += 3) { a[i + 1] -= 2.2 * dt; a[i] += Math.sin(tt + i) * 0.4 * dt; if (a[i + 1] < 0) a[i + 1] = 40; }
-        snowObj.geometry.attributes.position.needsUpdate = true;
-      }
-      if (rainObj) {
-        rainObj.position.set(target.x, 0, target.z);
-        const p = rainObj.geometry.attributes.position;
-        const a = p.array;
-        for (let i = 0; i < a.length; i += 6) {
-          a[i + 1] -= 34 * dt; a[i + 4] -= 34 * dt;
-          if (a[i + 4] < 0) { const y = 40 + Math.random() * 5; a[i + 1] = y; a[i + 4] = y - 0.8; }
-        }
-        p.needsUpdate = true;
-      }
+      weatherTime.value = sky.uniforms.uTime.value;
+      if (snowObj) snowObj.position.set(target.x, 0, target.z);
+      if (rainObj) rainObj.position.set(target.x, 0, target.z);
     },
     dispose() { env.dispose(); sky.mesh.geometry.dispose(); sky.mesh.material.dispose(); scene.remove(group); },
   };

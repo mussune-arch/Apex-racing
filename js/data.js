@@ -315,6 +315,8 @@ export const DEFAULT_SETTINGS = {
   master: 0.8, engineVol: 0.9, sfxVol: 0.8,
   gearbox: 'auto', abs: true, tcs: true, driftAssist: 0.5, steerSens: 1, driveModel: 'arcade', drivingAssist: 'full', drivingLine: 'full',
   camera: 0, units: 'kmh', damage: true, music: 0.5, mirror: true, autoRes: true,
+  // mobil: direksiyon tipi (buttons | slide | tilt), otomatik gaz, hassasiyet, eğim ters, titreşim
+  mSteer: 'buttons', mAutoGas: false, mSens: 1, mTiltInv: false, mHaptics: true,
 };
 
 // kayıt yuvası: giriş yapılmışsa ilerleme hesaba okunur/yazılır (account.js), yoksa misafir anahtarı
