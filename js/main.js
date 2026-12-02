@@ -611,7 +611,11 @@ class App {
     p.append(ns);
     p.append(h('h3', {}, 'PLAKA'));
     const pl = h('input', { class: 'text-input', maxlength: 8, value: pt.plate || '' });
-    pl.addEventListener('change', () => { pt.plate = pl.value.toUpperCase().slice(0, 8); upd(); });
+    let plT = 0;
+    const plSet = () => { const v = pl.value.toLocaleUpperCase('tr-TR').slice(0, 8); if (v === (pt.plate || '')) return; pt.plate = v; upd(); };
+    pl.addEventListener('input', () => { clearTimeout(plT); plT = setTimeout(plSet, 350); });
+    pl.addEventListener('change', () => { clearTimeout(plT); plSet(); });
+    pl.addEventListener('keydown', (e) => e.stopPropagation());
     p.append(pl);
   }
 
@@ -783,6 +787,12 @@ class App {
           this.game.scene.traverse(o => { if (!o.visible && !o.isLight && !o.isCamera) { hidden.push(o); o.visible = true; } });
           this.gfx.renderer.compile(this.game.scene, this.game.camera);
           for (const o of hidden) o.visible = false;
+          // dokuları da şimdi GPU'ya yükle: giriş sinemasında harita üstünden uçarken takılma olmasın
+          const R = this.gfx.renderer, seen = new Set();
+          this.game.scene.traverse(o => {
+            const ms = o.material ? (Array.isArray(o.material) ? o.material : [o.material]) : [];
+            for (const m of ms) for (const k in m) { const t = m[k]; if (t && t.isTexture && !seen.has(t) && !t.isRenderTargetTexture) { seen.add(t); try { R.initTexture(t); } catch (e) { /* */ } } }
+          });
           this.game.compileMs = performance.now() - t0;
         } catch (e) { console.warn('ön derleme', e); }
         // çok oyunculu: yüklendiğimizi host'a bildir; "go" çoktan geldiyse hemen geri sayıma geç

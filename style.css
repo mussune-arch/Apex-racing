@@ -362,6 +362,8 @@ kbd { display: inline-block; min-width: 30px; padding: 3px 8px; margin-right: 4p
 .draft.on { opacity: 1; animation: pulse 0.6s infinite alternate; }
 @keyframes pulse { from { transform: translateX(0); } to { transform: translateX(6px); } }
 .intro { position: absolute; left: 0; right: 0; bottom: 18%; text-align: center; text-shadow: 0 4px 30px rgba(0, 0, 0, 0.8); animation: fadein .6s ease; }
+.intro { transition: opacity .9s ease, transform .9s ease; }
+.intro.out { opacity: 0; transform: translateY(14px); }
 .intro .i-mode { font-family: 'Orbitron', sans-serif; letter-spacing: 8px; color: var(--cyan); font-size: 16px; font-weight: 700; }
 .intro .i-name { font-family: 'Orbitron', sans-serif; font-weight: 900; font-style: italic; font-size: clamp(40px, 7vw, 92px); background: var(--grad); -webkit-background-clip: text; background-clip: text; color: transparent; line-height: 1.1; }
 .intro .i-meta { font-size: 18px; letter-spacing: 2px; color: #dfe4ee; }
@@ -582,3 +584,7 @@ body.touchmode .drift-total { top: 64px; }
   font: 700 13px 'Orbitron', sans-serif; letter-spacing: 2px; color: #fff; background: rgba(230, 40, 60, .85); box-shadow: 0 0 18px rgba(255, 40, 60, .6);
   opacity: 0; transition: opacity .12s, transform .12s; pointer-events: none; }
 .assist-badge.on { opacity: 1; transform: translateX(-50%) scale(1); }
+
+/* giriş sinemasında HUD gizli, sinema sonunda yumuşakça belirir */
+#hud > *:not(#intro):not(#msg):not(.assist-badge) { transition: opacity .8s ease; }
+#hud.cine > *:not(#intro):not(#msg):not(.assist-badge) { opacity: 0 !important; pointer-events: none; }

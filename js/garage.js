@@ -98,6 +98,7 @@ export class Showroom {
     if (this.car) { this.turntable.remove(this.car.root); this.car.dispose(); }
     this.car = buildCar(car, cs);
     this.car.root.position.y = car.cgH + this.car.lowered;
+    if (this.car.groundNeon) this.car.groundNeon();
     this.car.root.traverse(o => { if (o.isMesh) { o.castShadow = true; } });
     this.car.setLights(false);
     this.turntable.add(this.car.root);

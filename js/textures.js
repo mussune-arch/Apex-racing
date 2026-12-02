@@ -69,12 +69,17 @@ export function radial(color = '#ffffff', key = 'radial') {
 
 
 export function plate(text) {
-  const c = canvas(256, 64), g = c.getContext('2d');
+  const c = canvas(512, 128), g = c.getContext('2d');
+  g.scale(2, 2);
   g.fillStyle = '#f3f3ef'; g.fillRect(0, 0, 256, 64);
   g.fillStyle = '#1a3d9c'; g.fillRect(0, 0, 28, 64);
   g.fillStyle = '#fff'; g.font = 'bold 16px Arial'; g.fillText('TR', 4, 40);
   g.strokeStyle = '#222'; g.lineWidth = 3; g.strokeRect(1.5, 1.5, 253, 61);
-  g.fillStyle = '#111'; g.font = 'bold 40px Arial'; g.textAlign = 'center'; g.fillText((text || 'APEX').slice(0, 8).toUpperCase(), 142, 47);
+  const t = String(text == null ? 'APEX' : text).toLocaleUpperCase('tr-TR').slice(0, 8) || 'APEX';
+  g.fillStyle = '#111'; g.textAlign = 'center'; g.textBaseline = 'middle';
+  let fs = 42; g.font = `bold ${fs}px Arial, sans-serif`;
+  const w = g.measureText(t).width; if (w > 216) { fs = Math.floor(fs * 216 / w); g.font = `bold ${fs}px Arial, sans-serif`; }
+  g.fillText(t, 142, 34);
   return tex(c, { clamp: true });
 }
 

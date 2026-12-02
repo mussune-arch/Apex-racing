@@ -3,6 +3,7 @@
 // ============================================================
 import * as THREE from 'three';
 import * as TX from './textures.js';
+import { TireSmoke } from './smoke.js';
 
 export class Particles {
   constructor(max, opts) {
@@ -346,8 +347,9 @@ export class Effects {
     this.debris = new Debris(260);
     this.confetti = new Confetti(900);
     this.skids = new Skidmarks(5000);
+    this.tsmoke = new TireSmoke(900);
     this.pointSystems = [this.smoke, this.sparks, this.dust, this.spray, this.esmoke, this.fire, this.nfire, this.splash];
-    scene.add(...this.pointSystems.map(p => p.points), this.streaks.mesh, this.debris.mesh, this.confetti.mesh, this.skids.mesh);
+    scene.add(...this.pointSystems.map(p => p.points), this.streaks.mesh, this.debris.mesh, this.confetti.mesh, this.skids.mesh, this.tsmoke.mesh);
     this.smokeTint = 1;
     this.time = 0;
   }
@@ -385,12 +387,10 @@ export class Effects {
       const vx = veh.vel.x, vz = veh.vel.z, vl = Math.hypot(vx, vz) || 1;
       this.skids.add(key, wp.x, wp.z, vx / vl, vz / vl, s.tireW * 0.9, a);
       // duman
-      if (onRoad && slip > 6.5 && Math.random() < (lo ? 0.2 : 0.6)) {
-        const k = Math.min(1, (slip - 6.5) / 12);
-        this.smoke.spawn(wp.x + (Math.random() - 0.5) * 0.3, 0.25, wp.z + (Math.random() - 0.5) * 0.3,
-          vx * 0.15 + (Math.random() - 0.5) * 1.5, 0.6 + Math.random() * 0.8, vz * 0.15 + (Math.random() - 0.5) * 1.5,
-          0.6 + k * 0.9, 1.8 + k * 2.6, 1.8 + k * 2.8, 0.9 + Math.random() * 0.2);
-      }
+      if (onRoad && slip > 5.5 && !(wet && slip < 12)) {
+        const k = Math.min(1, (slip - 5.5) / 13) * (wet ? 0.5 : 1);
+        this.tsmoke.emit(key, wp, veh.vel, k, dt, quality);
+      } else this.tsmoke.acc.delete(key);
       if (wet && onRoad && veh.speed > 7 && Math.random() < Math.min(0.9, veh.speed / 40) * (lo ? 0.3 : 1) * (w.front ? 0.35 : 1)) {
         this.spray.spawn(wp.x + (Math.random() - 0.5) * 0.3, 0.15, wp.z + (Math.random() - 0.5) * 0.3,
           vx * 0.55 + (Math.random() - 0.5) * 2, 0.8 + Math.random() * 1.5, vz * 0.55 + (Math.random() - 0.5) * 2, 0.5, 0.6 + Math.random() * 0.4, 2.5 + veh.speed * 0.06, 1);
@@ -432,7 +432,7 @@ export class Effects {
         _pv.set((Math.random() - 0.5) * 6, 2 + Math.random() * 4, (Math.random() - 0.5) * 6).addScaledVector(vel || _pv.set(0, 0, 0), 0.4), 0.08 + Math.random() * 0.14, col, 4 + Math.random() * 3);
     }
     // toz bulutu
-    for (let i = 0; i < 4; i++) this.smoke.spawn(p.x, p.y + 0.3, p.z, (Math.random() - 0.5) * 2, 0.5 + Math.random(), (Math.random() - 0.5) * 2, 0.8, 1.2, 2.5, 0.7);
+    this.tsmoke.puff(p, Math.min(6, 2 + Math.floor(strength * 0.3)), 0.7);
   }
   // egzoz patlaması: ateş topu + kıvılcım
   backfire(p, dir, big = 1) {
@@ -469,6 +469,7 @@ export class Effects {
   update(dt) {
     this.time += dt;
     for (const p of this.pointSystems) p.update(dt, this.scene);
+    this.tsmoke.update(dt, this.camera, this.scene);
     this.streaks.update(dt); this.debris.update(dt); this.confetti.update(dt, this.time); this.skids.update();
     const F = this.fireworks;
     if (F && F.n > 0) {
@@ -481,6 +482,7 @@ export class Effects {
     }
   }
   dispose() {
-    this.scene.remove(...this.pointSystems.map(p => p.points), this.streaks.mesh, this.debris.mesh, this.confetti.mesh, this.skids.mesh);
+    this.scene.remove(...this.pointSystems.map(p => p.points), this.streaks.mesh, this.debris.mesh, this.confetti.mesh, this.skids.mesh, this.tsmoke.mesh);
+    this.tsmoke.dispose();
   }
 }

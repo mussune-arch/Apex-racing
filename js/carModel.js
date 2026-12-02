@@ -815,10 +815,13 @@ export function buildCar(car, cs, opts = {}) {
         f.material.color.setHex(mode === 1 ? 0x5aa0ff : 0xff8a2a);
       }
     },
+    // alt neon her zaman yere yapışık kalsın (araç alçaltılınca yolun altına girmesin)
+    groundNeon() { if (!neon) return; const h = root.position.y - car.cgH; neon.position.y = 0.035 - h; const air = Math.max(0, h - 0.2); neon.material.opacity = 0.9 * Math.max(0, 1 - air / 1.2); },
     // fizikten görsel güncelleme
     sync(veh, dt) {
       root.position.copy(veh.pos);
       root.quaternion.copy(veh.quat);
+      this.groundNeon();
       for (let i = 0; i < 4; i++) {
         const pw = veh.wheels[i], vw = wheels[i];
         vw.root.position.set(pw.hp.x, pw.hp.y - pw.len, pw.hp.z);
@@ -831,6 +834,7 @@ export function buildCar(car, cs, opts = {}) {
     },
     // ağ / önizleme için fiziksiz güncelleme
     syncSimple(steer, speed, dt) {
+      this.groundNeon();
       for (let i = 0; i < 4; i++) {
         const vw = wheels[i];
         vw.root.rotation.y = vw.front ? -steer : 0;
@@ -1036,6 +1040,49 @@ function decalTexture(kind, paint, flip) {
   return t;
 }
 
+// glTF gövdede plakanın oturacağı düz yüzeyi bul (kit başına önbellekli)
+const _plRay = new THREE.Raycaster();
+function kitPlateSpots(kit, sx, sy) {
+  const key = sx.toFixed(3) + '|' + sy.toFixed(3);
+  kit._plates = kit._plates || {};
+  if (kit._plates[key]) return kit._plates[key];
+  const meshes = kit.parts.filter(p => !p.interior && p.role !== 'head' && p.role !== 'tail' && !(p.mat && p.mat.transparent)).map(p => { const m = new THREE.Mesh(p.geo); m.updateMatrixWorld(true); return m; });
+  const halfW = 0.24 / sx; // plaka yarı genişliği + pay (kit ölçeğinde)
+  const o = new THREE.Vector3(), d = new THREE.Vector3();
+  const cast = (x, y, rear) => {
+    o.set(x, y, rear ? kit.zR - 1 : kit.zF + 1); d.set(0, 0, rear ? 1 : -1);
+    _plRay.set(o, d); _plRay.far = kit.length * 0.45;
+    const h = _plRay.intersectObjects(meshes, false)[0];
+    return h ? { z: h.point.z, n: h.face ? h.face.normal : null } : null;
+  };
+  const find = (rear) => {
+    const H = kit.height, best = { s: 1e9, r: null };
+    const pref = (rear ? 0.42 : 0.24) / sy;
+    for (let y = 0.12 / sy; y < H * 0.72; y += 0.02 / sy) {
+      const c = cast(0, y, rear); if (!c || !c.n) continue;
+      const nz = Math.abs(c.n.z); if (nz < 0.7) continue;
+      const a = cast(-halfW, y, rear), b = cast(halfW, y, rear);
+      const up = cast(0, y + 0.06 / sy, rear), dn = cast(0, y - 0.06 / sy, rear);
+      if (!a || !b || !up || !dn) continue;
+      const zs = [c.z, a.z, b.z, up.z, dn.z];
+      const spread = Math.max(...zs) - Math.min(...zs);
+      if (spread > 0.12) continue;
+      // tercih: istenen yüksekliğe yakın, düz ve dik
+      const sc = Math.abs(y - pref) * 2 + spread * 6 + (1 - nz) * 2;
+      if (sc < best.s) {
+        const zOut = rear ? Math.min(...zs) - 0.006 : Math.max(...zs) + 0.006;
+        const pitch = Math.atan2((up.z - dn.z) * (rear ? -1 : 1), 0.12 / sy) * 0.8;
+        best.s = sc; best.r = { pos: new THREE.Vector3(0, y, zOut), pitch: Math.max(-0.5, Math.min(0.5, pitch)), rear };
+      }
+    }
+    return best.r;
+  };
+  const out = [];
+  for (const rear of [true, false]) { const r = find(rear); if (r) out.push(r); }
+  kit._plates[key] = out;
+  return out;
+}
+
 function buildCarGLB(car, cs, opts = {}, kit) {
   const P = cs.parts, paint = cs.paint;
   const wb = car.wheelbase, R = car.wheelR, b = car.body;
@@ -1126,11 +1173,19 @@ function buildCarGLB(car, cs, opts = {}, kit) {
     }
   }
 
-  // plaka metni (arka)
-  const plMat = new THREE.MeshStandardMaterial({ map: TX.plate(paint.plate), roughness: 0.5 });
-  const plR = new THREE.Mesh(new THREE.PlaneGeometry(0.4, 0.1), plMat);
-  plR.position.set(0, 0.42, kit.zR - 0.01); plR.rotation.y = Math.PI; plR.visible = false;
-  body.add(plR);
+  // plakalar: gövde yüzeyine ışın atarak arka/ön tampondaki düz bölgeye yerleştir
+  if (paint.plate !== '') {
+    const spots = kitPlateSpots(kit, sx, sy);
+    const plMat = new THREE.MeshStandardMaterial({ map: TX.plate(paint.plate), roughness: 0.45, metalness: 0.05, polygonOffset: true, polygonOffsetFactor: -2 });
+    const plGeo = new THREE.PlaneGeometry(0.44, 0.11);
+    for (const sp of spots) {
+      const pm = new THREE.Mesh(plGeo, plMat);
+      pm.position.copy(sp.pos); pm.rotation.set(sp.pitch, sp.rear ? Math.PI : 0, 0, 'YXZ');
+      pm.scale.set(1 / sx, 1 / sy, 1);
+      pm.userData.own = true; pm.renderOrder = 2;
+      body.add(pm);
+    }
+  }
 
   // aero
   const deckY = kit.deckY, zR = kit.zR, zF = kit.zF, W = kit.width;
@@ -1274,8 +1329,11 @@ function buildCarGLB(car, cs, opts = {}, kit) {
       }
       this.damageLevel = Math.min(1, this.damageLevel + (strength - 3.5) * 0.007);
     },
+    // alt neon her zaman yere yapışık kalsın (araç alçaltılınca yolun altına girmesin)
+    groundNeon() { if (!neon) return; const h = root.position.y - car.cgH; neon.position.y = 0.035 - h; const air = Math.max(0, h - 0.2); neon.material.opacity = 0.9 * Math.max(0, 1 - air / 1.2); },
     sync(veh) {
       root.position.copy(veh.pos); root.quaternion.copy(veh.quat);
+      this.groundNeon();
       for (let i = 0; i < 4; i++) {
         const pw = veh.wheels[i], vw = wheels[i];
         vw.root.position.set(pw.hp.x, pw.hp.y - pw.len, pw.hp.z);
@@ -1287,6 +1345,7 @@ function buildCarGLB(car, cs, opts = {}, kit) {
       this.setReverse(veh.gear < 0);
     },
     syncSimple(steer, speed, dt) {
+      this.groundNeon();
       for (let i = 0; i < 4; i++) { const vw = wheels[i]; vw.root.rotation.y = vw.front ? -steer : 0; vw.spin.rotation.x += speed / R * dt; }
     },
     dispose() {

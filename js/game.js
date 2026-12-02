@@ -16,6 +16,9 @@ import { HUD, fmtTime } from './hud.js';
 import { DrivingLine } from './drivingLine.js';
 
 const DT = 1 / 300;
+// giriş sineması zamanları (sn): genel görünüm, pist uçuşu, araç turu, oyun kamerasına yerleşme
+const INTRO = { over: 2.6, flyEnd: 8.4, orbitEnd: 12.0, end: 13.4, blend: 1.1, blend1: 2.6 };
+const smooth01 = (x) => { x = Math.max(0, Math.min(1, x)); return x * x * (3 - 2 * x); };
 const _v = new THREE.Vector3(), _v2 = new THREE.Vector3(), _q = new THREE.Quaternion(), _fa = new THREE.Vector3();
 const Y_FLIP = new THREE.Quaternion().setFromAxisAngle(new THREE.Vector3(0, 1, 0), Math.PI);
 const DIFF = { easy: 0.8, normal: 0.88, hard: 0.95, legend: 1.0 };
@@ -58,6 +61,8 @@ export class Game {
     this.fx = new Effects(this.scene);
     this.fx.setTheme(def.theme);
     this.fx.setTint(cfg.tod);
+    this.fx.camera = this.camera;
+    this.fx.tsmoke.setLighting(this.atmo, cfg.tod);
     this.night = cfg.tod === 'night';
 
     this.hud = new HUD();
@@ -390,6 +395,7 @@ export class Game {
   }
 
   restart() {
+    this.hud.el.classList.remove('cine'); this.camBlend = null;
     for (const r of this.racers) r.rec = [];
     this.recFrames = 0; this.recT = 0;
     for (const r of this.racers) if (r.model.damageLevel > 0) this.rebuildModel(r);
@@ -420,12 +426,16 @@ export class Game {
     if (this.state === 'intro') {
       this.introT += dt;
       this.showIntro(true);
+      const END = INTRO.end;
+      if (this.introEl) this.introEl.classList.toggle('out', this.introT > INTRO.flyEnd + 0.5);
+      this.hud.el.classList.toggle('cine', this.introT < INTRO.orbitEnd + 0.4);
       if (this.mpWait) {
-        // herkes aynı anda başlasın: geri sayımı host belirler
-        if (this.introT > 4.2) this.introT = 4.2;
+        // herkes aynı anda başlasın: geri sayımı host belirler; sinema bitince kamera oyun konumunda bekler
+        if (this.introT > END) this.introT = END;
         if (this.goAtLocal && Date.now() >= this.goAtLocal) this.startCountdownMp();
         else { const li = this.loadInfo; this.hud.message(this.goAtLocal ? 'HAZIR OL!' : 'RAKİPLER BEKLENİYOR' + (li ? ` ${li.n}/${li.of}` : '…'), '', 0.3); }
-      } else if (this.introT > 4.2 || (this.introT > 0.6 && (inp.throttle > 0.6 || inp.brake > 0.6 || inp.handbrake))) { this.state = 'countdown'; this.countT = 0; this.showIntro(false); this.camSnap = true; }
+      } else if (this.introT >= END) this.endIntro(false);
+      else if (this.introT > 0.6 && (inp.throttle > 0.6 || inp.brake > 0.6 || inp.handbrake)) this.endIntro(true);
     }
     // geri sayım
     if (this.state === 'countdown') {
@@ -567,7 +577,7 @@ export class Game {
       if ((vv.throttleEff || 0) < 0.05 && vv.rpm > vv.spec.redline * 0.6 && vv.spec.exhaustTone >= 1 && !vv.spec.ev && Math.random() < 0.012 * vv.spec.exhaustTone) { r.flame = 0.07; if (!r.isPlayer) r.popFx = true; }
     }
     this.updateVoices(dt);
-    if (this.dline) this.dline.update(v.trackIdx, v.speed, S.drivingLine || 'full', this.mode !== 'drift' && !P.finished && !this.photo && (this.state === 'race' || this.state === 'countdown' || this.state === 'intro'));
+    if (this.dline) this.dline.update(v.trackIdx, v.speed, S.drivingLine || 'full', this.mode !== 'drift' && !P.finished && !this.photo && (this.state === 'race' || this.state === 'countdown' || (this.state === 'intro' && this.introT > INTRO.orbitEnd)));
     if (this.env) this.env.update(dt, v.speed);
     this.atmo.update(v.pos, dt, this.camera);
     if (this.lightning > 0) {
@@ -681,6 +691,93 @@ export class Game {
     }
   }
 
+  // ---- giriş sineması: harita üstü genel görünüm → pist boyunca alçalarak uçuş → araç etrafında tam tur
+  //      → tam olarak oyun kamerasının yerine gelir. Fazlar arası karışım olduğu için kesme yok.
+  introPose(t) {
+    const C = this.cine || (this.cine = this.initCine());
+    const out = this._pose || (this._pose = { pos: new THREE.Vector3(), look: new THREE.Vector3(), fov: 50 });
+    const I = INTRO;
+    const a = this._pa || (this._pa = { pos: new THREE.Vector3(), look: new THREE.Vector3(), fov: 0 });
+    const b = this._pb || (this._pb = { pos: new THREE.Vector3(), look: new THREE.Vector3(), fov: 0 });
+    const mix = (x, y, k, o) => { o.pos.lerpVectors(x.pos, y.pos, k); o.look.lerpVectors(x.look, y.look, k); o.fov = x.fov + (y.fov - x.fov) * k; return o; };
+    if (t < I.over) return this.cinePhase(0, t, out);
+    if (t < I.flyEnd) { this.cinePhase(0, t, a); this.cinePhase(1, t, b); return mix(a, b, smooth01((t - I.over) / I.blend1), out); }
+    if (t < I.orbitEnd) { this.cinePhase(1, t, a); this.cinePhase(2, t, b); return mix(a, b, smooth01((t - I.flyEnd) / I.blend), out); }
+    this.cinePhase(2, t, a); this.cinePhase(3, t, b);
+    return mix(a, b, smooth01((t - I.orbitEnd) / (I.end - I.orbitEnd)), out);
+  }
+
+  initCine() {
+    const T = this.track, B = T.bounds, v = this.player.veh;
+    const cx = (B.minX + B.maxX) / 2, cz = (B.minZ + B.maxZ) / 2, E = Math.max(B.maxX - B.minX, B.maxZ - B.minZ);
+    const i0 = v.trackIdx || 0;
+    const flyLen = Math.min(700, T.length * 0.4);
+    // genel görünüm açısı: kamera uçuşun başladığı tarafa doğru dönerken başlasın
+    const s0 = T.pointAt(i0 - Math.round(flyLen / T.step));
+    const a0 = Math.atan2(s0.z - cz, s0.x - cx) - 0.5;
+    return { cx, cz, E, i0, flyN: Math.round(flyLen / T.step), a0 };
+  }
+
+  cinePhase(k, t, o) {
+    const C = this.cine, I = INTRO, T = this.track, v = this.player.veh;
+    if (k === 0) {
+      // yüksekten tüm harita, yavaş dönüş
+      const ang = C.a0 + t * 0.09, R = C.E * (0.5 - 0.06 * Math.min(1, t / 5)), H = C.E * (0.42 - 0.08 * Math.min(1, t / 5));
+      o.pos.set(C.cx + Math.cos(ang) * R, H, C.cz + Math.sin(ang) * R);
+      o.look.set(C.cx, 0, C.cz); o.fov = 50;
+    } else if (k === 1) {
+      // pist boyunca alçalarak uçuş, aracın arkasına doğru
+      const u = smooth01((t - I.over) / (I.flyEnd - I.over + 0.7));
+      const fi = C.i0 - C.flyN * (1 - u) - 6;
+      const p0 = T.pointAt(Math.floor(fi)), p1 = T.pointAt(Math.floor(fi) + 1), f = fi - Math.floor(fi);
+      const h = 2.2 + 85 * Math.pow(1 - u, 1.6);
+      o.pos.set(p0.x + (p1.x - p0.x) * f, h, p0.z + (p1.z - p0.z) * f);
+      const la = T.pointAt(Math.floor(fi) + Math.round((24 + 30 * (1 - u)) / T.step));
+      _v.set(la.x, 1.2, la.z);
+      const toCar = smooth01((u - 0.55) / 0.45);
+      o.look.copy(_v).lerp(_v2.copy(v.pos).setY(v.pos.y + 0.5), toCar);
+      o.fov = 54 - 8 * u;
+    } else if (k === 2) {
+      // aracın etrafında tam tur (arkadan başla, arkada bitir)
+      const u = smooth01((t - I.flyEnd) / (I.orbitEnd - I.flyEnd));
+      const ang = Math.PI + u * Math.PI * 2, r = 7.4 - 1.2 * Math.sin(u * Math.PI), h = 1.5 + 0.5 * Math.sin(u * Math.PI);
+      o.pos.set(Math.sin(ang) * r, h, Math.cos(ang) * r).applyQuaternion(v.quat).add(v.pos);
+      o.look.copy(v.pos); o.look.y += 0.45; o.fov = 46;
+    } else {
+      this.chasePose(o);
+    }
+    return o;
+  }
+
+  // oyun kamerasının (takip) duran araçtaki konumu
+  chasePose(o) {
+    const v = this.player.veh, S = this.settings, mode = this.camMode;
+    const fwd = _v.set(0, 0, 1).applyQuaternion(v.quat); fwd.y = 0; fwd.normalize();
+    if (mode === 2 || mode === 3) {
+      const off = mode === 2 ? new THREE.Vector3(0.36, v.spec.H - v.spec.cgH - 0.24, -0.15) : new THREE.Vector3(0, 0.02 - v.spec.cgH + 0.45, v.spec.L / 2 + 0.05);
+      o.pos.copy(off.applyQuaternion(v.quat).add(v.pos)); o.look.copy(o.pos).addScaledVector(fwd, 20);
+      o.fov = S.fov + (mode === 2 ? 4 : 8);
+      return o;
+    }
+    const far = mode === 1;
+    o.pos.copy(v.pos).addScaledVector(fwd, -(far ? 8.6 : 5.6)); o.pos.y = v.pos.y + (far ? 2.7 : 1.65);
+    o.look.copy(v.pos).addScaledVector(fwd, 3); o.look.y += 0.75;
+    o.fov = S.fov;
+    return o;
+  }
+
+  endIntro(early) {
+    const cam = this.camera;
+    if (early) this.camBlend = { pos: cam.position.clone(), look: this.camLook.clone(), fov: cam.fov, t: 0, dur: 1.1 };
+    else this.camBlend = null;
+    this.state = 'countdown'; this.countT = 0; this.countStep = -1;
+    this.showIntro(false);
+    this.hud.el.classList.remove('cine');
+    const P = this.chasePose({ pos: new THREE.Vector3(), look: new THREE.Vector3(), fov: 0 });
+    this.camPos.copy(P.pos); this.camLook.copy(P.look);
+    if (this.camMode > 1) this.camBlend = null;
+  }
+
   showIntro(on) {
     let el = document.getElementById('intro');
     if (!el) {
@@ -691,6 +788,7 @@ export class Game {
       el.innerHTML = `<div class="i-mode">${modeName}${lap ? ' · ' + lap : ''}</div><div class="i-name">${d.name.toUpperCase()}</div><div class="i-meta">${Math.round(this.track.length)} m · ${{ day: 'Gündüz', sunset: 'Gün batımı', night: 'Gece' }[this.cfg.tod]} · ${this.wet ? 'Yağmurlu' : 'Açık'}</div><div class="i-skip">Başlamak için gaza bas</div>`;
       document.getElementById('hud').append(el);
     }
+    this.introEl = el;
     el.classList.toggle('hidden', !on);
   }
 
@@ -1075,7 +1173,7 @@ export class Game {
   }
   startCountdownMp() {
     this.mpWait = false; this.goWall = Date.now();
-    if (this.state === 'intro') { this.state = 'countdown'; this.countT = Math.max(0, Math.min(4, (Date.now() - this.goAtLocal) / 1000)); this.countStep = -1; this.showIntro(false); this.camSnap = true; }
+    if (this.state === 'intro') { this.endIntro(this.introT < INTRO.end - 0.05); this.countT = Math.max(0, Math.min(4, (Date.now() - this.goAtLocal) / 1000)); }
   }
 
   // ---------- sıralama
@@ -1178,14 +1276,12 @@ export class Game {
       cam.lookAt(_v.copy(v.pos).add(new THREE.Vector3(0, 0.45, 0)));
       fov = 44;
     } else if (this.state === 'intro') {
-      const t = this.introT;
-      const ang = -1.2 + t * 0.55;
-      const r = 9 - t * 0.9;
-      const off = new THREE.Vector3(Math.sin(ang) * r, 1.4 + t * 0.25, Math.cos(ang) * r).applyQuaternion(v.quat);
-      cam.position.copy(v.pos).add(off);
-      cam.lookAt(_v2.copy(v.pos).add(new THREE.Vector3(0, 0.4, 0)));
-      fov = 48;
-      this.camPos.copy(cam.position); this.camLook.copy(v.pos);
+      const pose = this.introPose(this.introT);
+      cam.position.copy(pose.pos); cam.lookAt(pose.look);
+      fov = pose.fov;
+      this.camPos.copy(pose.pos); this.camLook.copy(pose.look);
+      // sinema bitti: tam oyun kamerasının yerinde; FOV'u da birebir eşitle
+      if (cam.fov !== fov) { cam.fov = fov; cam.updateProjectionMatrix(); }
     } else if (mode <= 1) {
       const dist = (mode === 0 ? 5.6 : 8.6) + Math.min(1.6, speed * 0.018);
       const height = (mode === 0 ? 1.65 : 2.7) + Math.min(0.3, speed * 0.004);
@@ -1200,6 +1296,14 @@ export class Game {
       this.camLook.lerp(look, this.camSnap ? 1 : 1 - Math.exp(-dt * 14));
       cam.position.copy(this.camPos).add(sh);
       cam.lookAt(this.camLook);
+      if (this.camBlend) {
+        const B = this.camBlend; B.t += dt;
+        const k = smooth01(B.t / B.dur);
+        cam.position.lerpVectors(B.pos, this.camPos, k);
+        _v.lerpVectors(B.look, this.camLook, k); cam.lookAt(_v);
+        fov = B.fov + (fov - B.fov) * k;
+        if (B.t >= B.dur) this.camBlend = null;
+      }
       cam.rotateZ(this.camRoll * (this.lookBack ? -1 : 1));
     } else if (mode === 2 || mode === 3) {
       const off = mode === 2 ? new THREE.Vector3(0.36, v.spec.H - v.spec.cgH - 0.24, -0.15) : new THREE.Vector3(0, 0.02 - v.spec.cgH + 0.45, v.spec.L / 2 + 0.05);
@@ -1289,6 +1393,7 @@ export class Game {
 
   dispose() {
     this.hud.show(false);
+    this.hud.el.classList.remove('cine');
     if (this.dline) this.dline.dispose();
     if (this.audio) this.audio.stop();
     for (const vc of this.voices.values()) vc.stop();
