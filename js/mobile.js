@@ -40,6 +40,8 @@ const ICON = {
   pause: '<path d="M6 4h4v16H6zm8 0h4v16h-4z"/>',
   left: '<path d="M15 4l-8 8 8 8 2-2-6-6 6-6z"/>',
   right: '<path d="M9 4l8 8-8 8-2-2 6-6-6-6z"/>',
+  down: '<path d="M11 3h2v10l3.5-3.5 1.4 1.4L12 16.8l-5.9-5.9 1.4-1.4L11 13zM5 19h14v2H5z"/>',
+  share: '<path d="M12 2l4 4-1.4 1.4L13 5.8V15h-2V5.8L9.4 7.4 8 6zM5 10h4v2H7v8h10v-8h-2v-2h4v12H5z"/>',
   phone: '<path d="M7 2h10a2 2 0 0 1 2 2v16a2 2 0 0 1-2 2H7a2 2 0 0 1-2-2V4a2 2 0 0 1 2-2zm0 3v13h10V5z"/>',
 };
 const svg = (k, cls = '') => `<svg class="${cls}" viewBox="0 0 24 24" aria-hidden="true">${ICON[k]}</svg>`;
@@ -62,6 +64,7 @@ export function wantMobile() {
 
 // ------------------------------------------------------------
 export function initMobile(app) {
+  initPWA();
   const mobile = wantMobile();
   patchSettings(app, mobile);
   if (!mobile) return;
@@ -131,6 +134,7 @@ function buildHome(app) {
       <div class="mh-chips">
         <span class="mh-chip">${svg('cup')}<b id="mhMed">0</b></span>
         <span class="mh-chip gold"><b id="mhMoney">₺0</b></span>
+        <button class="mh-inst hidden" id="mhInst">${svg('down')}<span>YÜKLE</span></button>
         <button class="mh-ic" id="mhAcct" aria-label="Hesap"></button>
         <button class="mh-ic" id="mhFs" aria-label="Tam ekran">${svg('full')}</button>
       </div>
@@ -151,6 +155,8 @@ function buildHome(app) {
   $('mhPrev').addEventListener('click', () => app.cycleCar(-1));
   $('mhNext').addEventListener('click', () => app.cycleCar(1));
   $('mhFs').addEventListener('click', toggleFull);
+  $('mhInst').addEventListener('click', install);
+  syncInst();
   $('mhAcct').addEventListener('click', () => app.openAccount());
   $('mhSkip').addEventListener('click', (e) => { e.stopPropagation(); app.music.skip(); if (!app.music.on && app.save.settings.music > 0) app.music.start(); });
   $('mhPilot').addEventListener('click', () => {
@@ -341,4 +347,44 @@ function patchSettings(app, mobile) {
     );
     w.prepend(sec);
   };
+}
+
+// ------------------------------------------------------------
+//  UYGULAMA OLARAK YÜKLEME (PWA): ana ekran simgesi, tam ekran, çevrimdışı açılış
+// ------------------------------------------------------------
+let installEvt = null;
+const inClaude = () => !!(window.claude && typeof window.claude.use === 'function');
+const standalone = () => { try { return matchMedia('(display-mode: standalone), (display-mode: fullscreen)').matches || navigator.standalone === true; } catch (e) { return false; } };
+function initPWA() {
+  if (inClaude()) return;
+  if ('serviceWorker' in navigator && (location.protocol === 'https:' || location.hostname === 'localhost')) {
+    const reg = () => navigator.serviceWorker.register('./sw.js').catch(() => {});
+    if (document.readyState === 'complete') reg(); else window.addEventListener('load', reg);
+  }
+  window.addEventListener('beforeinstallprompt', (e) => { e.preventDefault(); installEvt = e; syncInst(); });
+  window.addEventListener('appinstalled', () => { installEvt = null; syncInst(); });
+}
+function syncInst() {
+  const b = $('mhInst'); if (!b) return;
+  const show = !inClaude() && !standalone() && (!!installEvt || IOS);
+  b.classList.toggle('hidden', !show);
+}
+async function install() {
+  if (installEvt) {
+    try { installEvt.prompt(); await installEvt.userChoice; } catch (e) { /* */ }
+    installEvt = null; syncInst(); return;
+  }
+  // iPhone / iPad: Safari'de paylaş menüsünden eklenir
+  const ov = h('div', { class: 'overlay', id: 'mInstDlg' });
+  const close = () => ov.remove();
+  ov.addEventListener('click', (e) => { if (e.target === ov) close(); });
+  ov.append(h('div', { class: 'glass dialog inst-dlg' },
+    h('h2', {}, 'ANA EKRANA EKLE'),
+    h('ol', { class: 'inst-steps' },
+      h('li', { html: `Safari'nin altındaki <b>Paylaş</b> düğmesine dokun ${svg('share', 'inst-ic')}` }),
+      h('li', { html: 'Listeyi kaydırıp <b>Ana Ekrana Ekle</b>\'yi seç' }),
+      h('li', { html: 'Sağ üstte <b>Ekle</b>\'ye dokun, APEX simgesi ana ekranına gelir' })),
+    h('p', { class: 'muted' }, 'Not: iPhone\'da bu adım sadece Safari\'de var. Chrome kullanıyorsan linki Safari\'de aç.'),
+    h('button', { class: 'cta', onclick: close }, 'TAMAM')));
+  document.body.append(ov);
 }
