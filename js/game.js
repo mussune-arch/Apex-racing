@@ -558,6 +558,8 @@ export class Game {
     // görseller
     for (const r of this.racers) {
       r.model.sync(r.veh, dt);
+      // düşük/mobil: 220 m'den uzaktaki rakip araçları çizme (ekranda birkaç piksel, ama ~60 çizim çağrısı)
+      if (this.leanCars && !r.isPlayer && this.state !== 'replay') r.model.root.visible = r.veh.pos.distanceToSquared(this.camera.position) < 220 * 220;
       const fl = r.veh.nitroActive ? 1 : (r.flame > 0 ? 2 : 0);
       if (r.flame > 0) r.flame -= dt;
       r.model.setFlames(fl, this.time);
@@ -1043,6 +1045,32 @@ export class Game {
     }
     c.steer = Math.max(-1, Math.min(1, out));
     this.showAssist(ab);
+  }
+
+  // ---- performans profili (düşük / mobil): yoğun ağaç-seyirci örneklerini seyrelt, gölge yükünü azalt.
+  //      Seçim indekse bağlı sabit bir karma ile yapılır → aynı sayıdaki eş örnekler (gövde+baş, gövde+taç) birlikte kalır.
+  perfTune() {
+    const q = this.gfx.q || {}, thin = q.thin || 1;
+    this.leanCars = !!q.lean || this.settings.quality === 'low';
+    if (thin < 1) {
+      const trackRoot = this.scene.children.find(c => c.name === 'track');
+      const keep = (i) => { const x = Math.sin(i * 12.9898 + 78.233) * 43758.5453; return x - Math.floor(x) < thin; };
+      const _m = new THREE.Matrix4(), _c = new THREE.Color();
+      if (trackRoot) trackRoot.traverse(o => {
+        if (!o.isInstancedMesh || o.count < 40) return;
+        const gg = o.geometry, tris = (gg.index ? gg.index.count : gg.attributes.position.count) / 3;
+        if (tris * o.count < 20000) return;
+        let n = 0;
+        for (let i = 0; i < o.count; i++) {
+          if (!keep(i)) continue;
+          if (n !== i) { o.getMatrixAt(i, _m); o.setMatrixAt(n, _m); if (o.instanceColor) { o.getColorAt(i, _c); o.setColorAt(n, _c); } }
+          n++;
+        }
+        o.count = n; o.instanceMatrix.needsUpdate = true; if (o.instanceColor) o.instanceColor.needsUpdate = true;
+        if (q.lean && tris > 200) o.castShadow = false; // ağaç gibi detaylı örnekler gölge geçişine girmesin
+      });
+    }
+    if (this.leanCars) for (const r of this.racers) if (!r.isPlayer) r.model.root.traverse(o => { if (o.isMesh) o.castShadow = false; });
   }
 
   // ---- yakın geçiş: başka bir araç oyuncunun yanından hızla geçince stereo "vınn" + hafif sarsıntı

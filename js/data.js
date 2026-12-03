@@ -357,7 +357,11 @@ export function loadSave() {
   }
   const fresh = !s.settings;
   s.settings = Object.assign({}, DEFAULT_SETTINGS, s.settings);
-  if (fresh && typeof window !== 'undefined' && (('ontouchstart' in window) || navigator.maxTouchPoints > 0)) Object.assign(s.settings, { quality: 'medium', resScale: 0.8, mirror: false, bloom: true });
+  const touchDev = typeof window !== 'undefined' && (('ontouchstart' in window) || navigator.maxTouchPoints > 0) && Math.min(screen.width, screen.height) < 900;
+  if (fresh && touchDev) Object.assign(s.settings, { quality: 'mobile', resScale: 0.85, mirror: false, autoRes: true });
+  // eski kayıtlar: telefonda 'orta' ağır geliyordu → bir kereliğine mobil profile geç
+  if (!fresh && touchDev && !s.settings.perfV && (s.settings.quality === 'medium' || s.settings.quality === 'high' || s.settings.quality === 'ultra')) Object.assign(s.settings, { quality: 'mobile', resScale: Math.min(s.settings.resScale || 1, 0.85), mirror: false, autoRes: true });
+  s.settings.perfV = 2;
   s.best = s.best || {};       // pist -> en iyi tur
   s.bestDrift = s.bestDrift || {};
   s.stats = Object.assign({ races: 0, wins: 0, driftTotal: 0, km: 0 }, s.stats);

@@ -12,7 +12,9 @@ import * as TX from './textures.js';
 
 export const QUALITY = {
   // mp: en fazla işlenecek piksel (milyon) — yüksek DPI ekranlarda GPU'yu boğmasın
-  low: { name: 'Düşük', pr: 0.7, shadow: 0, post: false, samples: 0, bloom: false, mp: 0.75 },
+  low: { name: 'Düşük', pr: 0.7, shadow: 0, post: false, samples: 0, bloom: false, mp: 0.75, thin: 0.35 },
+  // telefonlar: efekt zinciri (tam ekran geçişler) yok, gölgeyi yalnız oyuncu aracı ve binalar atar, ağaç/seyirci seyreltilir
+  mobile: { name: 'Mobil', pr: 0.85, shadow: 1024, post: false, samples: 0, bloom: false, mp: 0.85, thin: 0.5, lean: true },
   medium: { name: 'Orta', pr: 0.9, shadow: 1024, post: true, samples: 0, bloom: true, mp: 1.3 },
   high: { name: 'Yüksek', pr: 1.0, shadow: 2048, post: true, samples: 4, bloom: true, mp: 2.3 },
   ultra: { name: 'Ultra', pr: 1.25, shadow: 4096, post: true, samples: 4, bloom: true, mp: 4.2 },
@@ -324,6 +326,9 @@ export class Graphics {
     if (fps < 40 && this.dyn > 0.5) nd = Math.max(0.5, this.dyn - (fps < 25 ? 0.2 : 0.1));
     else if (fps > 57 && this.dyn < 1 && this.adT > 10) nd = Math.min(1, this.dyn + 0.1);
     if (nd !== this.dyn) { this.adT = 0; this.setDyn(nd); }
+    // çözünürlük en altta olduğu hâlde hâlâ çok yavaşsa kaliteyi bir kademe düşür (bir kez, uygulama karar verir)
+    if (this.dyn <= 0.5 && fps < 24) { this.slowT = (this.slowT || 0) + dt; if (this.slowT > 6 && this.onTooSlow) { this.slowT = 0; this.onTooSlow(); } }
+    else this.slowT = 0;
   }
 
   buildComposer() {

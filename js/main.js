@@ -770,6 +770,18 @@ class App {
     if (this.game) w.append(h('p', { class: 'muted' }, 'Not: Gölge çözünürlüğü ve bazı RTX değişiklikleri bir sonraki yarışta tam olarak etkili olur.'));
   }
 
+  // FPS çok düşük kalırsa kaliteyi otomatik bir kademe düşür
+  autoLowerQuality() {
+    const S = this.save.settings, order = ['ultra', 'high', 'medium', 'mobile', 'low'];
+    const i = order.indexOf(S.quality);
+    if (i < 0 || i >= order.length - 1) return;
+    S.quality = order[i + 1];
+    if (S.rtx) S.rtx = false;
+    this.persist(); this.applySettings();
+    this.gfx.dyn = 0.7; this.gfx.setDyn(0.7);
+    toast('FPS için grafik kalitesi düşürüldü: ' + QUALITY[S.quality].name, '');
+  }
+
   applySettings() {
     const S = this.save.settings;
     this.gfx.apply(S);
@@ -797,6 +809,8 @@ class App {
       try {
         if (this.game) this.endGame();
         this.game = new Game(this, cfg);
+        this.game.perfTune();
+        this.gfx.onTooSlow = () => this.autoLowerQuality();
         // tüm shader'ları yükleme ekranındayken derle: yarışta ilk kez görünen nesneler (uzak sahne, efektler) takılma yapmasın
         try {
           const t0 = performance.now(), hidden = [];

@@ -133,7 +133,7 @@ export function hazardRail() {
 //  Yüksek çözünürlüklü PBR dokular (renk + normal + pürüzlülük)
 // ============================================================
 let TQ = 2; // doku kalite katsayısı (yüksek = 2)
-export function setTexQuality(q) { const v = q === 'low' ? 0.5 : q === 'medium' ? 1 : 2; if (v !== TQ) { TQ = v; cache.clear(); } }
+export function setTexQuality(q) { const v = q === 'low' ? 0.5 : (q === 'medium' || q === 'mobile') ? 1 : 2; if (v !== TQ) { TQ = v; cache.clear(); } }
 export function texQuality() { return TQ; }
 
 const LAT = {};
