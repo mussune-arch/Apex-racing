@@ -1,0 +1,4 @@
+target/
+tools/cook/node_modules/
+dist/
+assets/cars/*.apxcar

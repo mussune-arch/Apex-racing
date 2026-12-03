@@ -1,0 +1,12 @@
+[package]
+name = "apex_racing"
+version = "0.1.0"
+edition = "2021"
+
+[[bin]]
+name = "ApexRacing"
+path = "src/main.rs"
+
+[dependencies]
+apex_engine = { path = "../engine" }
+glam = { version = "0.29", features = ["bytemuck"] }
