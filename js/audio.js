@@ -489,19 +489,15 @@ export function setListener(cam) {
 //  Seyirci / ortam ambiyansı
 // ------------------------------------------------------------
 export class Ambience {
+  // Sürekli seyirci "uğultusu" kaldırıldı: filtrelenmiş beyaz gürültüydü ve başlangıçta
+  // rüzgâr/yağmur gibi yüksek bir hışırtı olarak duyuluyordu. Yalnızca kısa alkış/ıslık kalır.
   constructor(kind) {
     if (!ctx) { this.ok = false; return; }
     this.ok = true;
-    this.out = ctx.createGain(); this.out.gain.value = 0; this.out.connect(ambBus);
-    this.n = noise(); const f = ctx.createBiquadFilter(); f.type = 'bandpass'; f.frequency.value = 900; f.Q.value = 0.7;
-    const f2 = ctx.createBiquadFilter(); f2.type = 'peaking'; f2.frequency.value = 2200; f2.gain.value = 5;
-    this.n.connect(f); f.connect(f2); f2.connect(this.out);
-    this.lfo = ctx.createOscillator(); this.lfo.frequency.value = 0.23; const lg = ctx.createGain(); lg.gain.value = 0.25;
-    this.lfo.connect(lg); lg.connect(this.out.gain);
-    this.n.start(); this.lfo.start();
+    this.out = ctx.createGain(); this.out.gain.value = 0.7; this.out.connect(ambBus);
     this.kind = kind;
   }
-  update(level) { if (this.ok) this.out.gain.setTargetAtTime(Math.max(0, level) * 0.35, ctx.currentTime, 0.4); }
+  update() { /* sürekli ses yok */ }
   cheer() {
     if (!this.ok) return;
     const t = ctx.currentTime;
@@ -517,11 +513,8 @@ export class Ambience {
       const at = t + Math.random() * 2.2, g = ctx.createGain(); g.gain.setValueAtTime(0.0001, at); g.gain.linearRampToValueAtTime(0.05, at + 0.002); g.gain.exponentialRampToValueAtTime(0.0001, at + 0.03);
       n.connect(f); f.connect(g); g.connect(this.out); n.start(at, Math.random()); n.stop(at + 0.05);
     }
-    this.out.gain.cancelScheduledValues(t);
-    this.out.gain.setTargetAtTime(0.9, t, 0.15);
-    this.out.gain.setTargetAtTime(0.2, t + 1.5, 0.8);
   }
-  stop() { if (this.ok) { this.out.gain.setTargetAtTime(0, ctx.currentTime, 0.1); setTimeout(() => { try { this.n.stop(); this.lfo.stop(); this.out.disconnect(); } catch (e) { /* */ } }, 400); this.ok = false; } }
+  stop() { if (this.ok) { this.out.gain.setTargetAtTime(0, ctx.currentTime, 0.1); setTimeout(() => { try { this.out.disconnect(); } catch (e) { /* */ } }, 400); this.ok = false; } }
 }
 
 // ------------------------------------------------------------
