@@ -356,7 +356,9 @@ function patchSettings(app, mobile) {
 //  UYGULAMA OLARAK YÜKLEME (PWA): ana ekran simgesi, tam ekran, çevrimdışı açılış
 // ------------------------------------------------------------
 let installEvt = null;
-const inClaude = () => !!(window.claude && typeof window.claude.use === 'function');
+// başka bir sitenin çerçevesinde (itch.io, Claude) çalışırken uygulama kurulumu / service worker yok
+const embedded = (() => { try { return window.top !== window; } catch (e) { return true; } })();
+const inClaude = () => embedded || !!(window.claude && typeof window.claude.use === 'function');
 const standalone = () => { try { return matchMedia('(display-mode: standalone), (display-mode: fullscreen)').matches || navigator.standalone === true; } catch (e) { return false; } };
 function initPWA() {
   if (inClaude()) return;
