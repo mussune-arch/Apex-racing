@@ -577,7 +577,7 @@ export class EnvAmbience {
 //  Tek seferlik sesler
 // ------------------------------------------------------------
 // aynı ses çok sık tetiklenirse (duvar sürtünmesi, arka arkaya çarpışma) ses iş parçacığı boğulup cızırdıyordu
-const SFX_GAP = { scrape: 0.11, impact: 0.08, thud: 0.12, carhit: 0.12, crunch: 0.12, glass: 0.3, blowoff: 0.25, backfire: 0.06, crackle: 0.08, shift: 0.07, position: 0.35, hover: 0.05, tick: 0.035, boom: 0.12, beep: 0.05 };
+const SFX_GAP = { passby: 0.22, scrape: 0.11, impact: 0.08, thud: 0.12, carhit: 0.12, crunch: 0.12, glass: 0.3, blowoff: 0.25, backfire: 0.06, crackle: 0.08, shift: 0.07, position: 0.35, hover: 0.05, tick: 0.035, boom: 0.12, beep: 0.05 };
 const IMPORTANT = new Set(['go', 'beep', 'finish', 'lap', 'best', 'finalLap', 'click', 'back', 'buy', 'levelup', 'error', 'starter', 'catch', 'swoosh', 'toggle']);
 const lastSfx = new Map(); const recentSfx = [];
 export function sfx(name, amount = 1) {
@@ -643,6 +643,20 @@ export function sfx(name, amount = 1) {
     const notes = win ? [523, 659, 784, 1046, 784, 1046] : [523, 622, 784, 932];
     notes.forEach((f, i) => { tone('sawtooth', f, f, i * 0.12, 0.01, i === notes.length - 1 ? 1.2 : 0.22, 0.045); tone('triangle', f * 2, f * 2, i * 0.12, 0.01, 0.2, 0.03); });
     if (win) [523, 659, 784].forEach(f => tone('sine', f, f, notes.length * 0.12, 0.05, 1.6, 0.05));
+  } else if (name === 'passby') {
+    // yakın geçiş: Doppler'li rüzgâr + motor tonu, geçen tarafa doğru kayan stereo
+    const side = Math.sign(amount) || 1, k = Math.min(1, Math.abs(amount));
+    const pan = ctx.createStereoPanner ? ctx.createStereoPanner() : null;
+    const out = pan || sfxBus;
+    if (pan) { pan.pan.setValueAtTime(side * 0.25, t); pan.pan.linearRampToValueAtTime(side * 0.9, t + 0.55); pan.connect(sfxBus); }
+    const n = nz(0.75); const f = ctx.createBiquadFilter(); f.type = 'bandpass'; f.Q.value = 1.1;
+    f.frequency.setValueAtTime(2200, t); f.frequency.exponentialRampToValueAtTime(420, t + 0.6);
+    const g = ctx.createGain(); g.gain.setValueAtTime(0.0001, t); g.gain.exponentialRampToValueAtTime(0.2 * k, t + 0.16); g.gain.exponentialRampToValueAtTime(0.0001, t + 0.7);
+    n.connect(f); f.connect(g); g.connect(out);
+    const o = ctx.createOscillator(); o.type = 'sawtooth'; o.frequency.setValueAtTime(240 + 80 * k, t); o.frequency.exponentialRampToValueAtTime(140, t + 0.55);
+    const lf = ctx.createBiquadFilter(); lf.type = 'lowpass'; lf.frequency.value = 800;
+    const og = ctx.createGain(); og.gain.setValueAtTime(0.0001, t); og.gain.exponentialRampToValueAtTime(0.06 * k, t + 0.14); og.gain.exponentialRampToValueAtTime(0.0001, t + 0.6);
+    o.connect(lf); lf.connect(og); og.connect(out); o.start(t); o.stop(t + 0.65);
   } else if (name === 'swoosh') {
     const n = nz(0.4); const f = ctx.createBiquadFilter(); f.type = 'bandpass'; f.Q.value = 0.9;
     f.frequency.setValueAtTime(500, t); f.frequency.exponentialRampToValueAtTime(3200, t + 0.22);

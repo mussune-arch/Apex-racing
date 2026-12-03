@@ -8,7 +8,7 @@ import { buildTrackScene, gridSlot } from './scenery.js';
 import { buildAtmosphere } from './graphics.js';
 import { buildCar } from './carModel.js';
 import { Effects } from './effects.js';
-import { AIDriver, AI_NAMES } from './ai.js';
+import { AIDriver, AIBrain, AI_NAMES } from './ai.js';
 import { CarAudio, sfx, SpatialEngine, setListener, Ambience, EnvAmbience, setReverb } from './audio.js';
 import { CARS, computeSpec, carById, trackById, PARTS, PART_ORDER, defaultTune, PAINT_PRESETS } from './data.js';
 import { Controller, down, hit, clearHits } from './input.js';
@@ -103,16 +103,20 @@ export class Game {
     // ---------- rakipler
     if (cfg.mode === 'race' && !cfg.mp) {
       const skill = DIFF[cfg.difficulty] || 0.88;
+      const brains = save.aiBrain || (save.aiBrain = {});
+      this.brain = new AIBrain(this.track, brains[cfg.trackId]);
       const names = AI_NAMES.slice().sort(() => Math.random() - 0.5);
       for (let k = 0; k < cfg.opponents; k++) {
-        const c = CARS[(k + 1) % CARS.length === 0 ? 0 : Math.floor(Math.random() * CARS.length)];
+        const pool = CARS.filter(cc => !cc.exclusive); const c = pool[Math.floor(Math.random() * pool.length)];
         const lvl = cfg.difficulty === 'easy' ? 0 : cfg.difficulty === 'normal' ? 1 : cfg.difficulty === 'hard' ? 2 : 3;
         const parts = {}; for (const p of PART_ORDER) parts[p] = Math.max(0, Math.min(PARTS[p].levels.length - 1, lvl - (Math.random() < 0.4 ? 1 : 0)));
         if (parts.tires === 4) parts.tires = 3;
         parts.diff = Math.min(parts.diff, 2);
         const look = { carId: c.id, parts, paint: { color: PAINT_PRESETS[(k * 5 + 3) % PAINT_PRESETS.length], finish: ['metalik', 'parlak', 'inci', 'mat'][k % 4], rim: k % 6, rimColor: k % 2 ? '#222' : '#d0d4da', plate: 'AI ' + (k + 1), livery: ['race', 'stripes', 'side', 'split', 'race', 'none', 'flames'][k % 7], lcolor: ['#ffffff', '#111111', '#ffc94a', '#00d4ff'][k % 4], color2: '#151515', number: (k * 13 + 4) % 99 } };
         const r = this.addRacer({ id: 'ai' + k, name: names[k % names.length], car: c, cs: lookToCs(look), slot: k });
-        r.ai = new AIDriver(r.veh, this.track, skill * (0.96 + Math.random() * 0.06), (Math.random() - 0.5) * 0.6);
+        // sabit karakter: beceri ve şerit ızgara sırasına göre (her pistte aynı), beyin ortak ve öğrenen
+        r.ai = new AIDriver(r.veh, this.track, skill * (1.012 - (k % 4) * 0.008), ((k * 0.618) % 1 - 0.5) * 0.6, this.brain, k);
+        r.ai.player = this.player.veh;
         r.veh.assist = { abs: true, tcs: true, drift: 0, auto: true, model: 'arcade' };
         r.color = look.paint.color;
       }
@@ -474,10 +478,12 @@ export class Game {
       if (inp.shiftDown) c.shiftDown = true;
       if (inp.camera) { this.camMode = (this.camMode + 1) % 5; S.camera = this.camMode; this.camSnap = true; }
       if (inp.reset && racing) this.respawn(P);
+      if (inp.autopilot && racing && !P.finished) this.setAutopilot(!this.autopilot);
       if (inp.lights && this.player.model) { this.lightsOn = !this.player.model.lightsOn; this.player.model.setLights(this.lightsOn, this.night); if (this.headlight) this.headlight.intensity = this.lightsOn ? this.headlightI : 0; }
       this.lookBack = inp.look;
     } else { c.throttle = 0; c.brake = 0.5; c.nitro = false; }
     if (P.finished) { c.throttle = 0.25; c.brake = 0; c.nitro = false; c.steer = this.autoSteer(P); }
+    else if (racing && !this.paused && this.autopilot) { this.runAutopilot(dt, inp); this.showAssist(0); }
     else if (racing && !this.paused) this.applyAssist(dt); else this.showAssist(0);
     const wasNitro = v.nitroActive;
 
@@ -486,14 +492,13 @@ export class Game {
     for (const r of this.racers) if (r.ai) {
       r.ai.update(dt, vehs, racing);
       if (racing && r.ai.needsRespawn()) this.respawn(r);
-      // lastik lastiği: oyuncuyla mesafeye göre beceri
-      const gap = this.progressOf(r) - this.progressOf(P);
-      r.ai.skill = r.ai.baseSkill * (gap > 200 ? 0.95 : gap < -200 ? 1.04 : 1);
     }
+    if (this.brain && racing) { this.brain.exp += dt / 600; if (!P.finished && !this.autopilot) this.brain.observe(v); } // 10 dk yarış = 1 deneyim
 
     // uzak oyuncular
     if (this.net) this.updateRemotes(dt);
     this.updateDraft();
+    if (racing) this.updatePassBy();
 
     // fizik
     this.acc += dt;
@@ -577,7 +582,7 @@ export class Game {
       if ((vv.throttleEff || 0) < 0.05 && vv.rpm > vv.spec.redline * 0.6 && vv.spec.exhaustTone >= 1 && !vv.spec.ev && Math.random() < 0.012 * vv.spec.exhaustTone) { r.flame = 0.07; if (!r.isPlayer) r.popFx = true; }
     }
     this.updateVoices(dt);
-    if (this.dline) this.dline.update(v.trackIdx, v.speed, S.drivingLine || 'full', this.mode !== 'drift' && !P.finished && !this.photo && (this.state === 'race' || this.state === 'countdown' || (this.state === 'intro' && this.introT > INTRO.orbitEnd)));
+    if (this.dline) this.dline.update(v, this.racers.map(r => r.veh), S.drivingLine || 'full', this.mode !== 'drift' && !P.finished && !this.photo && (this.state === 'race' || this.state === 'countdown' || (this.state === 'intro' && this.introT > INTRO.orbitEnd)), dt);
     if (this.env) this.env.update(dt, v.speed);
     this.atmo.update(v.pos, dt, this.camera);
     if (this.lightning > 0) {
@@ -891,10 +896,12 @@ export class Game {
     const ref = P.prevBest != null ? P.prevBest : rec;
     if (ref != null) { const dlt = lt - ref; txt += `  (${dlt < 0 ? '−' : '+'}${Math.abs(dlt).toFixed(3)})`; }
     P.prevBest = P.prevBest == null ? lt : Math.min(P.prevBest, lt);
-    if (rec == null || lt < rec) { save.best[key] = lt; txt += '  · REKOR!'; this.app.persist(); sfx('best'); this.hud.flash(true); } else { sfx('lap'); this.hud.flash(false); }
+    const ap = this.apLap; this.apLap = this.autopilot;
+    if (ap) { txt += '  · OTOPİLOT'; sfx('lap'); this.hud.flash(false); }
+    else if (rec == null || lt < rec) { save.best[key] = lt; txt += '  · REKOR!'; this.app.persist(); sfx('best'); this.hud.flash(true); } else { sfx('lap'); this.hud.flash(false); }
     this.hud.message(txt, 'good', 2.5);
     if (this.mode === 'time') {
-      if (!this.ghostBest || lt < this.ghostBest) { this.ghostBest = lt; this.setGhost(this.ghostRec); if (!this.rewindsThisLap) saveGhost(this.cfg.trackId, lt, this.ghostRec); }
+      if (!ap && (!this.ghostBest || lt < this.ghostBest)) { this.ghostBest = lt; this.setGhost(this.ghostRec); if (!this.rewindsThisLap) saveGhost(this.cfg.trackId, lt, this.ghostRec); }
       this.rewindsThisLap = 0;
       this.ghostRec = [];
     }
@@ -1038,6 +1045,55 @@ export class Game {
     this.showAssist(ab);
   }
 
+  // ---- yakın geçiş: başka bir araç oyuncunun yanından hızla geçince stereo "vınn" + hafif sarsıntı
+  updatePassBy() {
+    const v = this.player.veh;
+    const fx = 2 * (v.quat.x * v.quat.z + v.quat.w * v.quat.y), fz = 1 - 2 * (v.quat.x * v.quat.x + v.quat.y * v.quat.y);
+    for (const r of this.racers) {
+      if (r.isPlayer) continue;
+      const o = r.veh, dx = o.pos.x - v.pos.x, dz = o.pos.z - v.pos.z;
+      const fwd = dx * fx + dz * fz, lat = dx * -fz + dz * fx;
+      const prev = r._pbF; r._pbF = fwd;
+      if (prev == null || Math.sign(prev) === Math.sign(fwd) || Math.abs(lat) > 4.5 || Math.abs(fwd) > 8) continue;
+      const rel = Math.abs((o.vel.x - v.vel.x) * fx + (o.vel.z - v.vel.z) * fz);
+      if (rel < 5) continue;
+      const k = Math.min(1, rel / 25) * (1 - Math.abs(lat) / 6);
+      sfx('passby', (lat > 0 ? 1 : -1) * k); // lat>0 = sağ
+      this.shake = Math.min(1, this.shake + 0.12 * k);
+      this.rumble(0.2 * k, 0.1);
+    }
+  }
+
+  // ---- otopilot: oyuncunun aracını yapay zekâ sürer (O tuşu / dokunmatik buton)
+  setAutopilot(on) {
+    const v = this.player.veh;
+    if (on && (this.mode === 'drift' || this.net)) { this.hud.message('OTOPİLOT BU MODDA YOK', 'warn', 1.5); return; }
+    this.autopilot = on;
+    if (on) {
+      // otopilot botların öğrendiği viraj bilgisini (beyin) kullanır; tek başına sürüşte beyin yoksa pistten yüklenir
+      if (!this.pilot) { const bd = this.app.save.aiBrain && this.app.save.aiBrain[this.cfg.trackId]; this.pilot = new AIDriver(v, this.track, 1, 0, this.brain || (bd ? new AIBrain(this.track, bd) : null), 0); this.pilot.pilot = true; }
+      this.pilot.latCur = null; this.pilot.pass = null; this.pilot.stuckT = 0; this.pilot.reverseT = 0;
+      this._apAuto = v.assist.auto; v.assist.auto = true; this.apLap = true; this._apOv = 0;
+    } else if (this._apAuto != null) { v.assist.auto = this._apAuto; this._apAuto = null; }
+    this.hud.message(on ? 'OTOPİLOT AÇIK' : 'OTOPİLOT KAPALI', on ? 'good' : '', 1.4);
+    sfx('toggle');
+    let b = document.getElementById('apBadge');
+    if (!b) { b = document.createElement('div'); b.id = 'apBadge'; b.className = 'ap-badge'; b.innerHTML = '<i></i>OTOPİLOT <small>O / müdahale et</small>'; const hd = document.getElementById('hud'); if (hd) hd.appendChild(b); }
+    b.classList.toggle('on', on);
+    const tb = document.querySelector('[data-k="autopilot"]'); if (tb) tb.classList.toggle('lit', on);
+  }
+
+  runAutopilot(dt, inp) {
+    const v = this.player.veh;
+    this.pilot.update(dt, this.racers.map(r => r.veh), true);
+    if (this.pilot.needsRespawn()) this.respawn(this.player);
+    // sürücü direksiyona/frene sertçe müdahale ederse kontrolü geri ver
+    const ov = Math.abs(inp.steer) > 0.55 || inp.brake > 0.5 || inp.handbrake > 0.5;
+    this._apOv = ov ? this._apOv + dt : 0;
+    if (this._apOv > 0.35) this.setAutopilot(false);
+    if (v.controls.nitro && !(inp.nitro || v.nitro > v.spec.nitroCap * 0.3)) v.controls.nitro = false;
+  }
+
   showAssist(ab) {
     let el = this._abEl;
     if (!el) { el = this._abEl = document.createElement('div'); el.className = 'assist-badge'; el.textContent = 'FREN'; const h = document.getElementById('hud'); if (h) h.appendChild(el); }
@@ -1078,6 +1134,7 @@ export class Game {
       v.gear = q.gear; v.rpm = q.rpm; v.steerAngle = q.steer; v.nitro = q.nitro; v.turbo = q.turbo; v.trackIdx = q.idx; v.trackInfo = null;
       v.wheels.forEach((w, i) => { [w.omega, w.comp, w.compVel] = q.w[i]; });
       if (r.ai) { r.ai.stuckT = 0; r.ai.reverseT = 0; r.ai.stuckCount = 0; }
+      if (r.isPlayer && this.pilot) { this.pilot.stuckT = 0; this.pilot.reverseT = 0; this.pilot.stuckCount = 0; this.pilot.latCur = null; }
     });
     this.recFrames = s.recFrames;
     this.ghostRec.length = Math.min(this.ghostRec.length, s.ghostLen);
@@ -1106,13 +1163,14 @@ export class Game {
     const p = tr.pointAt(info.i, Math.max(-tr.half + 2, Math.min(tr.half - 2, info.lat * 0.5)));
     v.placeAt(p.x, p.z, p.heading);
     v.trackIdx = info.i;
-    if (r.isPlayer) { this.loseCombo(); this.camSnap = true; this.hud.message('PİSTE DÖNÜLDÜ', '', 1); }
+    if (r.isPlayer) { this.loseCombo(); this.camSnap = true; this.hud.message('PİSTE DÖNÜLDÜ', '', 1); if (this.pilot) this.pilot.latCur = null; }
   }
 
   finishPlayer() {
     const P = this.player;
     if (P.finishedShown) return;
     P.finished = true; P.finishedShown = true;
+    if (this.autopilot) { this.autopilot = false; if (this._apAuto != null) { P.veh.assist.auto = this._apAuto; this._apAuto = null; } const b = document.getElementById('apBadge'); if (b) b.classList.remove('on'); }
     if (P.finishTime == null) P.finishTime = this.raceTime;
     this.state = 'finished';
     if (this.crowd) this.crowd.cheer();
@@ -1437,6 +1495,7 @@ export class Game {
     if (this.audio) this.audio.stop();
     for (const vc of this.voices.values()) vc.stop();
     setReverb(0);
+    if (this.brain && this.app && this.app.save) { (this.app.save.aiBrain || (this.app.save.aiBrain = {}))[this.cfg.trackId] = this.brain.toJSON(); try { this.app.persist(); } catch (e) { /* */ } }
     this.voices.clear();
     if (this.crowd) this.crowd.stop();
     if (this.env) this.env.stop();
@@ -1455,6 +1514,7 @@ export class Game {
     if (this._pd) { const cv = this.gfx.renderer.domElement; cv.removeEventListener('pointerdown', this._pd); window.removeEventListener('pointerup', this._pu); window.removeEventListener('pointermove', this._pm); cv.removeEventListener('wheel', this._pw); }
     const gap = document.getElementById('hGap'); if (gap) { gap.innerHTML = ''; gap._h = ''; }
     const dr = document.getElementById('hDraft'); if (dr) dr.classList.remove('on');
+    const apb = document.getElementById('apBadge'); if (apb) apb.remove();
   }
 }
 

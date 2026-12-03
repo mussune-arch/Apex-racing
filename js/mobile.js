@@ -239,6 +239,7 @@ function buildControls(app) {
       <button data-k="rewind" aria-label="Geri sar">${svg('rewind')}</button>
       <button data-k="cam" aria-label="Kamera">${svg('cam')}</button>
       <button data-k="pause" aria-label="Duraklat">${svg('pause')}</button>
+      <button data-k="autopilot" class="mt-ap" aria-label="Otopilot">AI</button>
     </div>`;
   // her pedal basışında kısa titreşim (dokunsal his)
   root.addEventListener('pointerdown', (e) => { if (e.target.closest('button') && app.save.settings.mHaptics) buzz(8); }, true);

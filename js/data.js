@@ -63,6 +63,19 @@ export const CARS = [
     credit: '1994 Bugatti EB110 LM — Dave Love (Sketchfab), CC BY 4.0',
     body: { L: 4.45, W: 1.94, H: 1.12, noseY: 0.42, hoodY: 0.66, deckY: 0.92, wsBase: 0.95, roofF: 0.1, roofR: -0.75, rwBase: -1.8, roofH: 1.12, botY: 0.12, fOver: 1.0 },
   },
+  {
+    // sana özel: listede görünmez, yalnızca gizli kodla açılır. 6. viteste devir kesmez (sabit güç, sınırsız hız)
+    id: 'phantom', name: 'APEX Phantom X', cls: 'Sana Özel · Sınırsız', price: 0, drive: 'AWD', model: 'eb110',
+    exclusive: true, unlimited: true,
+    desc: 'Tek bir sahibi olan prototip. Dört turbolu V12, dört çeker ve tavan hızı olmayan şanzıman: 6. viteste devir kesmez, gaz açık kaldıkça hızlanmaya devam eder.',
+    mass: 1180, hp: 1350, peakRpm: 7800, redline: 9200, idle: 1050, cyl: 12,
+    wheelbase: 2.55, track: 1.60, wheelR: 0.33, tireW: 0.32, frontWeight: 0.44, cgH: 0.34,
+    gears: [2.9, 2.05, 1.58, 1.27, 1.04, 0.86], final: 3.4, steer: 31, aeroBase: 1.1,
+    style: 'super', color: '#5a16d8', finish: 'inci',
+    defPaint: { color2: '#0b0b10', livery: 'stripes', lcolor: '#ffd24a', plate: 'PHANTOM', number: 1, neon: '#7b2ff7', caliper: '#ffd24a' },
+    credit: '1994 Bugatti EB110 LM — Dave Love (Sketchfab), CC BY 4.0 (özel kaplama)',
+    body: { L: 4.45, W: 1.94, H: 1.12, noseY: 0.42, hoodY: 0.66, deckY: 0.92, wsBase: 0.95, roofF: 0.1, roofR: -0.75, rwBase: -1.8, roofH: 1.12, botY: 0.12, fOver: 1.0 },
+  },
 ];
 // level 0 = stok. Her seviyenin fiyatı ve etkisi
 export const PARTS = {
@@ -305,7 +318,7 @@ function defaultCarSave(car) {
   return {
     parts, owned: Object.fromEntries(PART_ORDER.map(k => [k, [0]])),
     tune: defaultTune(car),
-    paint: { color: car.color, finish: car.finish, color2: '#111111', rim: 0, rimColor: '#c9ced6', caliper: '#d71920', neon: 'none', tint: 0.75, plate: 'APEX', livery: 'none', lcolor: '#ffffff', number: 7 },
+    paint: { color: car.color, finish: car.finish, color2: '#111111', rim: 0, rimColor: '#c9ced6', caliper: '#d71920', neon: 'none', tint: 0.75, plate: 'APEX', livery: 'none', lcolor: '#ffffff', number: 7, ...(car.defPaint || {}) },
   };
 }
 
@@ -359,6 +372,22 @@ export function writeSave(s) {
   try { localStorage.setItem(SAVE_KEY, JSON.stringify(s)); } catch (e) { /* depolama yok */ }
 }
 
+// gizli araç kodu (yalnızca özeti saklanır)
+function cyrb53(str, seed = 7) {
+  let h1 = 0xdeadbeef ^ seed, h2 = 0x41c6ce57 ^ seed;
+  for (let i = 0; i < str.length; i++) { const ch = str.charCodeAt(i); h1 = Math.imul(h1 ^ ch, 2654435761); h2 = Math.imul(h2 ^ ch, 1597334677); }
+  h1 = Math.imul(h1 ^ (h1 >>> 16), 2246822507) ^ Math.imul(h2 ^ (h2 >>> 13), 3266489909);
+  h2 = Math.imul(h2 ^ (h2 >>> 16), 2246822507) ^ Math.imul(h1 ^ (h1 >>> 13), 3266489909);
+  return (4294967296 * (2097151 & h2) + (h1 >>> 0)).toString(36);
+}
+const SECRET = { phantom: 'o1o9oistxb' };
+export function redeemCode(code) {
+  const norm = String(code || '').replace(/İ/g, 'I').toUpperCase().replace(/[^A-Z0-9]/g, '');
+  const hsh = cyrb53('apex:' + norm);
+  for (const id in SECRET) if (SECRET[id] === hsh) return id;
+  return null;
+}
+export function carVisible(car, save) { return !car.exclusive || !!(save && save.ownedCars && save.ownedCars[car.id]); }
 export function carById(id) { return CARS.find(c => c.id === id) || CARS[0]; }
 export function trackById(id) { return TRACKS.find(t => t.id === id) || TRACKS[0]; }
 
@@ -433,7 +462,7 @@ export function computeSpec(car, cs) {
     boost: turbo.boost * (P.turbo >= 1 ? T.boost / 100 : 0), turboLag: turbo.lag,
     nitroCap: nitro.cap * (P.nitro >= 1 ? 2 - T.nitroPow / 100 : 1), nitroPow: nitro.pow * (P.nitro >= 1 ? T.nitroPow / 100 : 1),
     launchRpm: car.ev ? 0 : (P.ecu >= 2 ? T.launch : 3000),
-    exhaustTone: lv('exhaust').tone, ev: !!car.ev,
+    exhaustTone: lv('exhaust').tone, ev: !!car.ev, unlimited: !!car.unlimited,
   };
 }
 
@@ -452,6 +481,7 @@ export function ratingOf(spec) {
 }
 
 export function estTopSpeed(spec) {
+  if (spec.unlimited) return 999;
   const g = spec.gears[spec.gears.length - 1] * spec.final;
   const vGear = spec.redline * 2 * Math.PI / 60 / g * spec.wheelR;
   const P = spec.hp * 745.7 * (1 + spec.boost * 0.7) * 0.9;

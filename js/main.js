@@ -19,7 +19,7 @@ import { initMobile } from './mobile.js';
 import {
   CARS, PARTS, PART_ORDER, TUNE, TRACKS, MODES, PAINT_PRESETS, FINISHES, RIMS,
   loadSave, writeSave, setSaveSlot, carById, trackById, computeSpec, ratingOf, defaultTune,
-  CAREER, careerEvent, medalCount, levelOf, MEDAL, TUNE_PRESETS, torqueShape, ACHIEVEMENTS, applyKitDims,
+  CAREER, careerEvent, medalCount, levelOf, MEDAL, TUNE_PRESETS, torqueShape, ACHIEVEMENTS, applyKitDims, redeemCode, carVisible,
 } from './data.js';
 
 const $ = (id) => document.getElementById(id);
@@ -468,6 +468,7 @@ class App {
   renderCars(p) {
     p.append(h('h3', {}, 'ARAÇ SEÇ'));
     for (const car of CARS) {
+      if (!carVisible(car, this.save)) continue;
       const owned = this.save.ownedCars[car.id];
       const sel = (this.preview || this.save.selected) === car.id;
       const cs = this.save.cars[car.id];
@@ -480,6 +481,19 @@ class App {
       }, h('div', { class: 'sw', style: `background:${cs.paint.color}` }), h('div', {}, h('b', {}, car.name), h('small', {}, `${car.cls} · ${car.drive} · ${car.hp} hp`)),
       h('span', { class: 'price' }, owned ? (this.save.selected === car.id ? 'SEÇİLİ' : 'SAHİP') : money(car.price))));
     }
+    // gizli kod: yalnızca kodu bilen açabilir
+    const codeI = h('input', { class: 'text-input', placeholder: 'ÖZEL KOD', maxlength: 32, style: 'flex:1;min-width:0;text-transform:uppercase' });
+    const tryCode = () => {
+      const id = redeemCode(codeI.value);
+      if (!id) { toast('Geçersiz kod', 'bad'); sfx('error'); return; }
+      const car = carById(id);
+      if (this.save.ownedCars[id]) { toast(car.name + ' zaten garajında', ''); return; }
+      this.save.ownedCars[id] = true; this.save.selected = id; this.preview = null;
+      this.persist(); sfx('buy'); toast('🔓 ' + car.name + ' — sadece senin!', 'good');
+      this.refreshShowroom(); this.renderGarage();
+    };
+    codeI.addEventListener('keydown', (e) => { if (e.key === 'Enter') tryCode(); });
+    p.append(h('div', { class: 'codebox', style: 'display:flex;gap:8px;margin-top:14px' }, codeI, h('button', { class: 'mini', onclick: tryCode }, '🔑 AÇ')));
   }
 
   buyCar(car) {
@@ -488,7 +502,7 @@ class App {
     this.persist(); sfx('buy'); toast(car.name + ' garajında!', 'good');
     const owned = CARS.filter(c => this.save.ownedCars[c.id]).length;
     if (owned >= 3) this.unlock('collector');
-    if (owned >= CARS.length) this.unlock('all_cars');
+    if (owned >= CARS.filter(c => !c.exclusive).length) this.unlock('all_cars');
     this.refreshShowroom(); this.showScreen('garage');
   }
 
@@ -1163,7 +1177,7 @@ function fmtTune(v, it) {
 }
 
 document.getElementById('loadText').textContent = 'Araç modelleri yükleniyor…';
-loadCarKits(CARS.filter(c => c.model).map(c => ({ id: c.model, url: 'models/' + c.model + '.glb', credit: c.credit })), (f) => { document.getElementById('loadFill').style.width = Math.round(f * 90) + '%'; }).then(() => {
+loadCarKits(CARS.filter((c, i, a) => c.model && a.findIndex(o => o.model === c.model) === i).map(c => ({ id: c.model, url: 'models/' + c.model + '.glb', credit: c.credit })), (f) => { document.getElementById('loadFill').style.width = Math.round(f * 90) + '%'; }).then(() => {
   for (const c of CARS) if (c.model) applyKitDims(c, carKit(c.model));
   try {
     window.app = new App();

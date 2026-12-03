@@ -24,7 +24,7 @@ export function bindTouch(root) {
   if (!root) return;
   const set = (el, v) => {
     const k = el.dataset.k;
-    if (['pause', 'cam', 'reset', 'rewind'].includes(k)) { if (v) touch.taps.add(k); }
+    if (['pause', 'cam', 'reset', 'rewind', 'autopilot'].includes(k)) { if (v) touch.taps.add(k); }
     else touch[k] = v;
     el.classList.toggle('on', !!v);
   };
@@ -74,6 +74,7 @@ export class Controller {
     out.look = down('KeyB');
     out.horn = down('KeyH');
     out.lights = hit('KeyL');
+    out.autopilot = hit('KeyO');
 
     if (touch.active) {
       if (touch.analog) {
@@ -97,6 +98,7 @@ export class Controller {
       if (touch.taps.has('cam')) out.camera = true;
       if (touch.taps.has('reset')) out.reset = true;
       if (touch.taps.has('rewind')) out.rewind = true;
+      if (touch.taps.has('autopilot')) out.autopilot = true;
       touch.taps.clear();
     }
     const p = pad();

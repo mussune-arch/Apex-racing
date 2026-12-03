@@ -104,7 +104,7 @@ export class Vehicle {
 
   get gearRatio() {
     const s = this.spec;
-    if (this.gear > 0) return s.gears[this.gear - 1] * s.final;
+    if (this.gear > 0) return s.gears[this.gear - 1] * s.final * (this.gear === this.gearCount ? (this.odK || 1) : 1);
     if (this.gear < 0) return -3.1 * s.final;
     return 0;
   }
@@ -306,7 +306,9 @@ export class Vehicle {
     // -------- aerodinamik
     const vsq = speed * speed;
     if (speed > 0.5) {
-      F.addScaledVector(this.vel, -0.5 * 1.2 * s.cdA * (1 - (this.draft || 0)) * speed);
+      // sınırsız araçta sürtünme yüksek hızda doyar: güç her zaman sürtünmeyi yener, araç hızlanmaya devam eder
+      const dragK = s.unlimited ? 1 / (1 + vsq / 5200) : 1;
+      F.addScaledVector(this.vel, -0.5 * 1.2 * s.cdA * (1 - (this.draft || 0)) * speed * dragK);
       const down = 0.5 * 1.2 * (s.clA + 0.12) * vsq;
       _F.copy(_up).multiplyScalar(-down * s.aeroBal);
       _tmp.set(0, 0, this.axleZ[0]).applyQuaternion(q).add(this.pos);
@@ -471,10 +473,17 @@ export class Vehicle {
     let throttle = this.gear < 0 ? c.brake : c.throttle;
     if (this.gear < 0 && this.assist.auto) throttle = c.brake;
     if (this.hold) { if (this.gear < 0) this.gear = 1; throttle = c.throttle; }
-    const ratio = this.gearRatio;
     let drivenOmega = 0, n = 0;
     for (const w of this.wheels) if (w.driven && !(!w.front && c.handbrake > 0.3 && s.drive !== 'AWD')) { drivenOmega += w.omega; n++; }
     drivenOmega = n ? drivenOmega / n : 0;
+    // sınırsız şanzıman: son viteste oran sürekli uzar, motor güç tepesinde kalır → devir kesme / tavan hız yok
+    this.odK = 1;
+    if (s.unlimited && this.gear === this.gearCount) {
+      const nominal = Math.abs(drivenOmega) * s.gears[this.gear - 1] * s.final * 60 / (2 * Math.PI);
+      const cap = s.redline * 0.93;
+      if (nominal > cap) this.odK = cap / nominal;
+    }
+    const ratio = this.gearRatio;
     const wheelRpm = drivenOmega * ratio * 60 / (2 * Math.PI);
 
     // TCS

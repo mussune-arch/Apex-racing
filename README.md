@@ -58,6 +58,11 @@ Cadillac CTS-V Race, Mercedes-Benz CLK DTM, BMW M3 GTR, Chevrolet Corvette C6.R,
   savrulan çim/çakıl, yağmur sıçramaları, lastik dumanı, fren izleri, bitişte konfeti ve gece havai fişek.
 - **Animasyon**: rüzgârda sallanan ağaçlar/palmiyeler, dalgalanan bayraklar, zıplayan seyirciler, bitişte yörünge
   kamerası, kademeli menü girişleri, geri sayım halkası, sıra değişiminde HUD vurgusu, sayan kazanç ekranı.
+- **Yapay zekâ**: rakipler pist bölüm bölüm viraj cesaretini öğrenir (temiz geçişte artar, hatada azalır, oyuncunun
+  daha hızlı geçtiği virajları örnek alır) ve bu bilgi kayıtta saklanır; her pistte aynı sabit karakterle sürer,
+  arkadan gelen oyuncuyu görüp geldiği çizgiyi kapatır, fren bölgesinde iç tarafı korur.
+- **Akıllı sürüş çizgisi + otopilot**: oklar her karede aracın konumundan ve yönünden başlayıp ideal çizgiye bağlanır,
+  öndeki araçların etrafından dolanır; renk fren mesafesine göre hesaplanır. `O` tuşu (mobilde AI butonu) otopilotu açar.
 - **Diğer**: replay (TV/takip/helikopter kamerası), fotoğraf modu, 16 başarım, mobil dokunmatik kontroller, gamepad + titreşim.
 
 ## Kontroller
@@ -73,6 +78,7 @@ Cadillac CTS-V Race, Mercedes-Benz CLK DTM, BMW M3 GTR, Chevrolet Corvette C6.R,
 | C | Kamera (yakın, uzak, kaput, tampon, TV) |
 | B | Arkaya bak |
 | L | Farlar |
+| O | Otopilot (direksiyon/frene sertçe basınca bırakır) |
 | R | Piste geri dön |
 | Esc | Duraklat (fotoğraf modu buradan) |
 

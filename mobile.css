@@ -213,6 +213,9 @@ body.m #pause #pResume { grid-column: 1 / -1; }
 .mt-top { position: absolute; top: calc(8px + var(--st)); left: 50%; transform: translateX(-50%); display: flex; gap: 8px; }
 .mt-top button { width: 42px; height: 42px; border-radius: 50%; display: grid; place-items: center; background: rgba(10,12,20,0.5); border: 1px solid rgba(255,255,255,0.2); }
 .mt-top svg { width: 19px; height: 19px; }
+.mt-top .mt-ap { font: 800 12px 'Orbitron', sans-serif; color: #cfe; letter-spacing: 1px; }
+.mt-top .mt-ap.lit { background: rgba(0, 200, 255, 0.55); border-color: #7ff; color: #fff; box-shadow: 0 0 14px rgba(0, 220, 255, .7); }
+body.m .ap-badge { top: calc(58px + var(--st)); bottom: auto; }
 
 /* mobil HUD */
 body.m.touchmode .hud-tl { left: calc(10px + var(--sl)); top: calc(6px + var(--st)); transform: scale(0.7); }

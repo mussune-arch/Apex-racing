@@ -1,6 +1,6 @@
 // APEX RACING — çevrimdışı önbellek (önce ağ, ağ yoksa önbellek)
 // Her zaman en yeni sürüm ağdan gelir; internet yoksa son indirilen sürüm açılır.
-const CACHE = 'apex-v1';
+const CACHE = 'apex-v2';
 // sürüm notu: 2
 self.addEventListener('install', (e) => { self.skipWaiting(); });
 self.addEventListener('activate', (e) => {
