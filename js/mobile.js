@@ -135,6 +135,7 @@ function buildHome(app) {
         <span class="mh-chip">${svg('cup')}<b id="mhMed">0</b></span>
         <span class="mh-chip gold"><b id="mhMoney">₺0</b></span>
         <button class="mh-inst hidden" id="mhInst">${svg('down')}<span>YÜKLE</span></button>
+        <button class="mh-ic" id="mhShare" aria-label="Paylaş">${svg('share')}</button>
         <button class="mh-ic" id="mhAcct" aria-label="Hesap"></button>
         <button class="mh-ic" id="mhFs" aria-label="Tam ekran">${svg('full')}</button>
       </div>
@@ -156,6 +157,7 @@ function buildHome(app) {
   $('mhNext').addEventListener('click', () => app.cycleCar(1));
   $('mhFs').addEventListener('click', toggleFull);
   $('mhInst').addEventListener('click', install);
+  $('mhShare').addEventListener('click', openShare);
   syncInst();
   $('mhAcct').addEventListener('click', () => app.openAccount());
   $('mhSkip').addEventListener('click', (e) => { e.stopPropagation(); app.music.skip(); if (!app.music.on && app.save.settings.music > 0) app.music.start(); });
@@ -184,7 +186,7 @@ function renderHome(app) {
     const v = Math.max(0.04, Math.min(1, r[k]));
     bars.append(h('div', { class: 'mh-bar' }, h('span', {}, l), h('i', {}, h('u', { style: `width:${(v * 100).toFixed(0)}%` })), h('em', {}, (v * 10).toFixed(1))));
   }
-  bars.append(h('div', { class: 'mh-spec' }, h('b', {}, Math.round(spec.hp * (1 + spec.boost * 0.8)) + ' hp'), h('b', {}, Math.round(r.top) + ' km/s')));
+  bars.append(h('div', { class: 'mh-spec' }, h('b', {}, Math.round(spec.hp * (1 + spec.boost * 0.8)) + ' hp'), h("b", {}, (r.top >= 999 ? "∞" : Math.round(r.top)) + " km/s")));
   const owned = CARS.filter(c => S.ownedCars[c.id]);
   const idx = owned.findIndex(c => c.id === car.id);
   $('mhIdx').textContent = `${idx + 1} / ${owned.length}`;
@@ -370,6 +372,37 @@ function syncInst() {
   const show = !inClaude() && !standalone() && (!!installEvt || IOS);
   b.classList.toggle('hidden', !show);
 }
+// ---- paylaş: sabit oyun adresi (GitHub Pages) + QR kod; telefonda sistemin paylaş menüsü açılır
+export const GAME_URL = 'https://mussune-arch.github.io/Apex-racing/';
+const QR_PNG = 'data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAXIAAAFyCAIAAABnRsZeAAAHtUlEQVR4nO3cu5JrNRRFUZrqgoD//1QCSExKpABNsXVOj5HeatvXj1kKVunr8/n8AtD5dfoFAG8jK0BMVoCYrAAxWQFisgLEZAWIyQoQkxUgJitATFaAmKwAMVkBYrICxGQFiMkKEJMVICYrQExWgNj3zh//9vsf1eu4xN9//bn4153/7/qRd0x9Cjvv1bl3Y+3cq/ppv4U1pxUgJitATFaAmKwAMVkBYrICxGQFiMkKEJMVILa1sl2bWlKunVvK7jzy1Cb13P9obWqvPPWdfN9vYc1pBYjJChCTFSAmK0BMVoCYrAAxWQFisgLEZAWIHVzZrp1b+N25aFw7dy/s+m/PLYPPOfdurD3xNuKp34LTChCTFSAmK0BMVoCYrAAxWQFisgLEZAWIyQoQG1vZPtHU3a5Tt7dO3fs7tRt+4j77Tk4rQExWgJisADFZAWKyAsRkBYjJChCTFSAmK0DMyjYztSud2oY+cZP6xNf8RE4rQExWgJisADFZAWKyAsRkBYjJChCTFSAmK0BsbGX7vr3jzi2q527J3Xnec9vfnUfecedNt+/7LTitADFZAWKyAsRkBYjJChCTFSAmK0BMVoCYrACxgyvbqeXolKm7bNemdrTn7t+9831e+2m/BacVICYrQExWgJisADFZAWKyAsRkBYjJChCTFSC2tbJ93x2cO+7cpO6Y2v6e+9tz/Bb+zWkFiMkKEJMVICYrQExWgJisADFZAWKyAsRkBYh9fT6f//zHU9vQO+8r3XHn/axTy+Cpz+h935y1c5+g0woQkxUgJitATFaAmKwAMVkBYrICxGQFiMkKEDt4l+3UKvF9688p526cPbfAnvpOTm3Kz62odzitADFZAWKyAsRkBYjJChCTFSAmK0BMVoCYrACxrZXtE51bf+7sO8/tWc+ZukP3nKll8I47l+5OK0BMVoCYrAAxWQFisgLEZAWIyQoQkxUgJitA7Ovz+Rx66J3N4p1/e877FqtT7rzJ+Kd9Ck4rQExWgJisADFZAWKyAsRkBYjJChCTFSAmK0Ds4F225+6F3fnbc1vJc/fRTj3v2vuWo+/7FKY+X6cVICYrQExWgJisADFZAWKyAsRkBYjJChCTFSC2dZft1IbvzvtK17yqyrl179Ta9c6l7A6nFSAmK0BMVoCYrAAxWQFisgLEZAWIyQoQkxUgtrWyXXviNvTOreTaE9+NtTvvdt1x5zt5boPrtALEZAWIyQoQkxUgJitATFaAmKwAMVkBYrICxC5d2U7d7vnELewT3bkcvfN9nrqPdofTChCTFSAmK0BMVoCYrAAxWQFisgLEZAWIyQoQ+55+Af+3cwvdJz7vnffgnvPEd+PO+4bXnFaAmKwAMVkBYrICxGQFiMkKEJMVICYrQExWgNjBu2x3TG1Sd7zvHtwn3qK69sTF6hM/QacVICYrQExWgJisADFZAWKyAsRkBYjJChCTFSA2trI9tx184ipx7c73aud516Zuul2b+tY9cRnstALEZAWIyQoQkxUgJitATFaAmKwAMVkBYrICxL6nnnhqz3rnKvGccxvNneddu/Mzmnonn/itc1oBYrICxGQFiMkKEJMVICYrQExWgJisADFZAWJbd9neecfqE28GvfNV7bjzlty1qU/hib+jNacVICYrQExWgJisADFZAWKyAsRkBYjJChCTFSA2trI954m70ju3kk9cFU+5cwk99bxOK0BMVoCYrAAxWQFisgLEZAWIyQoQkxUgJitA7Hvnj8/tLKeed2qhu+OJq+Jzpha6U4985zfWaQWIyQoQkxUgJitATFaAmKwAMVkBYrICxGQFiG3dZXvOnRvcHe+7r/TO+2jvXH5P/X+nfkdOK0BMVoCYrAAxWQFisgLEZAWIyQoQkxUgJitAbOsu26kN39qdC861ncXqnTvLnUfeec13bo53TH0KO5xWgJisADFZAWKyAsRkBYjJChCTFSAmK0BMVoDYpXfZ3umJd53e6dyNs0/cHL/vVmCnFSAmK0BMVoCYrAAxWQFisgLEZAWIyQoQkxUgNnaX7Z12loU7a8g7V6fnXtWOqc9o7ad9vmtOK0BMVoCYrAAxWQFisgLEZAWIyQoQkxUgJitAbGtlu3Zuw7fjzvtod9aQd96Se+e699x38omPfO69cloBYrICxGQFiMkKEJMVICYrQExWgJisADFZAWIHV7Zrd951ujb1mu983jtX1OdM7ZXPLbDPcVoBYrICxGQFiMkKEJMVICYrQExWgJisADFZAWJjK9snOrdJvXPPOrX9vfNm3zvvDF6b+l45rQAxWQFisgLEZAWIyQoQkxUgJitATFaAmKwAMSvb/8lPW2Hu/O36VZ1byq5NfYJTn8IOpxUgJitATFaAmKwAMVkBYrICxGQFiMkKEJMVIDa2sp3a/73PuaXsnbvSc3cGn/PTvu1OK0BMVoCYrAAxWQFisgLEZAWIyQoQkxUgJitA7ODK9s7bW3ec+x+dW2HeuUn9acvgHVPv1c4jO60AMVkBYrICxGQFiMkKEJMVICYrQExWgJisALGvz+cz/RqAV3FaAWKyAsRkBYjJChCTFSAmK0BMVoCYrAAxWQFisgLEZAWIyQoQkxUgJitATFaAmKwAMVkBYrICxGQFiP0DNp7t45tg0oYAAAAASUVORK5CYII=';
+export async function openShare() {
+  const text = 'APEX RACING — tarayıcıda oynanan 3D yarış oyunu. İndirmeden aç, ana ekrana ekle, oyna!';
+  const ov = h('div', { class: 'overlay', id: 'shareDlg' });
+  const close = () => ov.remove();
+  ov.addEventListener('click', (e) => { if (e.target === ov) close(); });
+  const linkI = h('input', { class: 'text-input share-link', value: GAME_URL, readonly: 'readonly' });
+  linkI.addEventListener('focus', () => linkI.select());
+  const copy = async () => {
+    let ok = false;
+    try { await navigator.clipboard.writeText(GAME_URL); ok = true; } catch (e) { try { linkI.select(); ok = document.execCommand('copy'); } catch (e2) { ok = false; } }
+    cbtn.textContent = ok ? '✓ KOPYALANDI' : 'Linki basılı tutup kopyala';
+  };
+  const cbtn = h('button', { class: 'mini', onclick: copy }, 'KOPYALA');
+  const wa = h('a', { class: 'share-app wa', href: 'https://wa.me/?text=' + encodeURIComponent(text + ' ' + GAME_URL), target: '_blank', rel: 'noopener' }, 'WhatsApp');
+  const tg = h('a', { class: 'share-app tg', href: 'https://t.me/share/url?url=' + encodeURIComponent(GAME_URL) + '&text=' + encodeURIComponent(text), target: '_blank', rel: 'noopener' }, 'Telegram');
+  const kids = [h('h2', {}, 'OYUNU PAYLAŞ'),
+    h('div', { class: 'share-body' },
+      h('img', { class: 'share-qr', src: QR_PNG, alt: 'Oyunun QR kodu' }),
+      h('div', { class: 'share-side' },
+        h('p', { class: 'muted' }, 'Telefon kamerasıyla QR kodu okut ya da linki gönder. Açan kişi indirmeden oynar; "Ana ekrana ekle" ile uygulama gibi kurulur ve güncellemeler kendiliğinden gelir.'),
+        h('div', { class: 'share-row' }, linkI, cbtn),
+        h('div', { class: 'share-row' }, wa, tg)))];
+  if (navigator.share) kids.push(h('button', { class: 'cta', onclick: async () => { try { await navigator.share({ title: 'APEX RACING', text, url: GAME_URL }); close(); } catch (e) { /* vazgeçildi */ } } }, 'PAYLAŞ…'));
+  kids.push(h('button', { class: 'cta ghost', onclick: close }, 'KAPAT'));
+  ov.append(h('div', { class: 'glass dialog share-dlg' }, ...kids));
+  document.body.append(ov);
+}
+
 async function install() {
   if (installEvt) {
     try { installEvt.prompt(); await installEvt.userChoice; } catch (e) { /* */ }

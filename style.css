@@ -597,3 +597,19 @@ body.touchmode .drift-total { top: 64px; }
 /* giriş sinemasında HUD gizli, sinema sonunda yumuşakça belirir */
 #hud > *:not(#intro):not(#msg):not(.assist-badge):not(.ap-badge) { transition: opacity .8s ease; }
 #hud.cine > *:not(#intro):not(#msg):not(.assist-badge) { opacity: 0 !important; pointer-events: none; }
+
+/* paylaş */
+.share-chip { cursor: pointer; border: 1px solid rgba(0, 212, 255, .45); }
+.share-chip b { color: var(--cyan); font-size: 12px; }
+.share-dlg { max-width: 560px; width: min(560px, 92vw); display: flex; flex-direction: column; gap: 12px; }
+.share-body { display: flex; gap: 16px; align-items: center; }
+.share-qr { width: 168px; height: 168px; border-radius: 10px; background: #fff; flex: none; image-rendering: pixelated; }
+.share-side { display: flex; flex-direction: column; gap: 10px; min-width: 0; flex: 1; }
+.share-side p { margin: 0; font-size: 13px; line-height: 1.4; }
+.share-row { display: flex; gap: 8px; }
+.share-link { flex: 1; min-width: 0; font-size: 12px; text-transform: none !important; letter-spacing: 0 !important; font-family: system-ui, sans-serif !important; }
+.share-app { flex: 1; text-align: center; padding: 9px; border-radius: 8px; font: 700 12px 'Orbitron', sans-serif; letter-spacing: 1px; color: #fff; text-decoration: none; }
+.share-app.wa { background: #1fa855; } .share-app.tg { background: #2a9fd8; }
+.share-dlg .cta { margin-top: 0; }
+.cta.ghost { background: rgba(255, 255, 255, .08); color: #fff; }
+@media (max-width: 560px), (max-height: 420px) { .share-qr { width: 120px; height: 120px; } .share-dlg { gap: 8px; padding: 14px; } .share-side p { font-size: 11px; } }

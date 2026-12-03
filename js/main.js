@@ -15,7 +15,7 @@ import { loadCarKits, carKit } from './carKit.js';
 import { fmtTime } from './hud.js';
 import { clearHits, hit, bindTouch } from './input.js';
 import { Accounts } from './account.js';
-import { initMobile } from './mobile.js';
+import { initMobile, openShare } from './mobile.js';
 import {
   CARS, PARTS, PART_ORDER, TUNE, TRACKS, MODES, PAINT_PRESETS, FINISHES, RIMS,
   loadSave, writeSave, setSaveSlot, carById, trackById, computeSpec, ratingOf, defaultTune,
@@ -94,6 +94,7 @@ class App {
     $('mName').value = this.save.name;
     $('mName').addEventListener('change', () => { if (this.acc.user) { $('mName').value = this.save.name; return; } this.save.name = $('mName').value.trim().slice(0, 16) || this.save.name; $('mName').value = this.save.name; this.persist(); });
     $('mAcct').addEventListener('click', () => this.openAccount());
+    $('mShare').addEventListener('click', () => { sfx('click'); openShare(); });
     $('acct').addEventListener('click', (e) => { if (e.target === $('acct')) this.closeAccount(); });
     this.renderAcctChip();
     $('startRace').addEventListener('click', () => this.startGame({ ...this.raceCfg }));
@@ -277,7 +278,7 @@ class App {
       bars.append(h('div', { class: 'mbar' }, h('span', {}, l), h('i', { style: `--v:${(v * 100).toFixed(0)}%` }), h('em', {}, (v * 10).toFixed(1))));
     }
     const st = this.save.stats;
-    $('mStats').innerHTML = `<div><span>Güç</span> ${Math.round(spec.hp * (1 + spec.boost * 0.8))} hp</div><div><span>Azami</span> ${Math.round(r.top)} km/s</div><div><span>Yarış</span> ${st.races}</div><div><span>Galibiyet</span> ${st.wins}</div>`;
+    $('mStats').innerHTML = `<div><span>Güç</span> ${Math.round(spec.hp * (1 + spec.boost * 0.8))} hp</div><div><span>Azami</span> ${r.top >= 999 ? "∞" : Math.round(r.top)} km/s</div><div><span>Yarış</span> ${st.races}</div><div><span>Galibiyet</span> ${st.wins}</div>`;
     const owned = CARS.filter(c => this.save.ownedCars[c.id]);
     $('mPrev').disabled = $('mNext').disabled = owned.length < 2;
     const cfg = this.raceCfg, tr = trackById(cfg.trackId);
@@ -663,7 +664,7 @@ class App {
       h('div', {}, h('span', {}, 'TORK'), h('b', {}, nm + ' Nm')),
       h('div', {}, h('span', {}, 'AĞIRLIK'), h('b', {}, spec.mass + ' kg')),
       h('div', {}, h('span', {}, 'GÜÇ/AĞIRLIK'), h('b', {}, (hp / spec.mass * 1000).toFixed(0) + ' hp/t')),
-      h('div', {}, h('span', {}, 'AZAMİ HIZ'), h('b', {}, Math.round(r.top) + ' km/s')),
+      h('div', {}, h('span', {}, 'AZAMİ HIZ'), h("b", {}, (r.top >= 999 ? "∞" : Math.round(r.top)) + " km/s")),
       h('div', {}, h('span', {}, '0-100 KM/S'), h('b', {}, acc ? acc.toFixed(2) + ' sn' : '—')),
       h('div', {}, h('span', {}, 'NİTRO'), h('b', {}, spec.nitroCap ? spec.nitroCap.toFixed(1) + ' sn' : 'YOK')),
       h('div', {}, h('span', {}, 'DEVİR SINIRI'), h('b', {}, spec.redline + ' rpm')),
