@@ -9,6 +9,7 @@
 // ============================================================
 pub mod app;
 pub mod assets;
+pub mod audio;
 pub mod gfx;
 pub mod input;
 pub mod ui;

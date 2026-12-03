@@ -122,7 +122,7 @@ pub struct Vehicle {
     reverse_timer: f32,
     clutch_engaged: bool,
     tcs_cut: f32,
-    wall_hit_cooldown: f32,
+    pub wall_hit_cooldown: f32,
     pub air_time: f32,
     pub speed: f32,
     pub speed_long: f32,

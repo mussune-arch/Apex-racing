@@ -11,6 +11,10 @@ use glam::{Mat4, Vec2, Vec3};
 
 pub struct World {
     draws: Vec<(MeshId, MaterialId)>,
+    /// başlangıç kapısının 5 kırmızı ışığı (geri sayımda yanar)
+    lights: Vec<MeshId>,
+    m_off: Option<MaterialId>,
+    m_red: Option<MaterialId>,
 }
 
 fn clamp8(x: f32) -> u8 {
@@ -121,6 +125,7 @@ fn add_cactus_or_rock(m: &mut MeshData, p: Vec3, s: f32, theme: Theme) {
 impl World {
     pub fn new(gfx: &mut Renderer, tr: &Track) -> Self {
         let mut draws = Vec::new();
+        let mut start_lights = Vec::new();
         let theme = tr.theme;
 
         // ---- dokular
@@ -251,15 +256,17 @@ impl World {
                 v.nor = rot.transform_vector3(Vec3::from(v.nor)).to_array();
             }
             add(gfx, &g, m_wall, &mut draws);
-            let mut lights = MeshData::new();
             for k in 0..5 {
-                lights.add_box(Vec3::new((k as f32 - 2.0) * 1.4, 7.4, -0.47), Vec3::new(0.35, 0.35, 0.03), WHITE);
+                let mut l = MeshData::new();
+                l.add_box(Vec3::new((k as f32 - 2.0) * 1.4, 7.4, -0.47), Vec3::new(0.35, 0.35, 0.03), WHITE);
+                l.add_box(Vec3::new((k as f32 - 2.0) * 1.4, 7.4, 0.47), Vec3::new(0.35, 0.35, 0.03), WHITE);
+                for v in l.vertices.iter_mut() {
+                    v.pos = rot.transform_point3(Vec3::from(v.pos)).to_array();
+                    v.nor = rot.transform_vector3(Vec3::from(v.nor)).to_array();
+                }
+                start_lights.push(gfx.create_mesh(&l));
             }
-            for v in lights.vertices.iter_mut() {
-                v.pos = rot.transform_point3(Vec3::from(v.pos)).to_array();
-                v.nor = rot.transform_vector3(Vec3::from(v.nor)).to_array();
-            }
-            add(gfx, &lights, m_glow, &mut draws);
+            let _ = m_glow;
         }
 
         // ---- zemin (pistin kapsadığı alan + pay), parçalara bölünmüş
@@ -339,12 +346,20 @@ impl World {
         for (_, m) in cells {
             add(gfx, &m, m_veg, &mut draws);
         }
-        Self { draws }
+        let m_off = gfx.create_material(&MaterialDesc { base: [0.12, 0.02, 0.02, 1.0], rough: 0.3, ..Default::default() });
+        let m_red = gfx.create_material(&MaterialDesc { base: [1.0, 0.1, 0.08, 1.0], emissive: [9.0, 0.5, 0.3], ..Default::default() });
+        Self { draws, lights: start_lights, m_off: Some(m_off), m_red: Some(m_red) }
     }
 
-    pub fn draw(&self, frame: &mut Frame) {
+    /// lit: yanan başlangıç ışığı sayısı (0..5)
+    pub fn draw(&self, frame: &mut Frame, lit: u32) {
         for &(mesh, mat) in &self.draws {
             frame.draw(mesh, mat, Mat4::IDENTITY);
+        }
+        if let (Some(off), Some(red)) = (self.m_off, self.m_red) {
+            for (k, &m) in self.lights.iter().enumerate() {
+                frame.draw(m, if (k as u32) < lit { red } else { off }, Mat4::IDENTITY);
+            }
         }
     }
 }

@@ -8,7 +8,7 @@ use wgpu::util::DeviceExt;
 
 const FONT_BOLD: &[u8] = include_bytes!("../assets/fonts/Inter-Bold.otf");
 const FONT_MED: &[u8] = include_bytes!("../assets/fonts/Inter-Medium.otf");
-const ATLAS: u32 = 1024;
+const ATLAS: u32 = 2048;
 const BASE_PX: f32 = 64.0;
 
 #[repr(C)]
@@ -53,17 +53,42 @@ pub struct UiBatch {
     verts: Vec<UiVertex>,
     idx: Vec<u32>,
     pub(crate) atlas: std::sync::Arc<FontAtlas>,
+    /// kırpma dikdörtgeni (x0, y0, x1, y1): kaydırılan listeler için. Yalnızca dik dörtgen çizimleri kırpılır.
+    pub clip: Option<[f32; 4]>,
 }
 
 impl UiBatch {
     pub(crate) fn new(atlas: std::sync::Arc<FontAtlas>) -> Self {
-        Self { verts: Vec::new(), idx: Vec::new(), atlas }
+        Self { verts: Vec::new(), idx: Vec::new(), atlas, clip: None }
     }
     pub fn clear(&mut self) {
         self.verts.clear();
         self.idx.clear();
     }
-    fn quad(&mut self, x0: f32, y0: f32, x1: f32, y1: f32, uv: [f32; 4], c: [f32; 4]) {
+    fn quad(&mut self, mut x0: f32, mut y0: f32, mut x1: f32, mut y1: f32, mut uv: [f32; 4], c: [f32; 4]) {
+        if let Some([cx0, cy0, cx1, cy1]) = self.clip {
+            if x1 <= cx0 || x0 >= cx1 || y1 <= cy0 || y0 >= cy1 || x1 <= x0 || y1 <= y0 {
+                return;
+            }
+            let (w, h) = (x1 - x0, y1 - y0);
+            let (du, dv) = (uv[2] - uv[0], uv[3] - uv[1]);
+            if x0 < cx0 {
+                uv[0] += du * (cx0 - x0) / w;
+                x0 = cx0;
+            }
+            if x1 > cx1 {
+                uv[2] -= du * (x1 - cx1) / w;
+                x1 = cx1;
+            }
+            if y0 < cy0 {
+                uv[1] += dv * (cy0 - y0) / h;
+                y0 = cy0;
+            }
+            if y1 > cy1 {
+                uv[3] -= dv * (y1 - cy1) / h;
+                y1 = cy1;
+            }
+        }
         let i = self.verts.len() as u32;
         self.verts.push(UiVertex { pos: [x0, y0], uv: [uv[0], uv[1]], col: c });
         self.verts.push(UiVertex { pos: [x1, y0], uv: [uv[2], uv[1]], col: c });
@@ -76,8 +101,25 @@ impl UiBatch {
         let u = self.atlas.white_uv;
         self.quad(x, y, x + w, y + h, [u[0], u[1], u[0], u[1]], c);
     }
+    /// kalınlıklı çizgi parçası
+    pub fn line(&mut self, x0: f32, y0: f32, x1: f32, y1: f32, w: f32, c: [f32; 4]) {
+        let (dx, dy) = (x1 - x0, y1 - y0);
+        let l = (dx * dx + dy * dy).sqrt().max(1e-4);
+        let (nx, ny) = (-dy / l * w * 0.5, dx / l * w * 0.5);
+        let u = self.atlas.white_uv;
+        let i = self.verts.len() as u32;
+        for p in [[x0 + nx, y0 + ny], [x1 + nx, y1 + ny], [x1 - nx, y1 - ny], [x0 - nx, y0 - ny]] {
+            self.verts.push(UiVertex { pos: p, uv: u, col: c });
+        }
+        self.idx.extend_from_slice(&[i, i + 1, i + 2, i, i + 2, i + 3]);
+    }
     /// yatay renk geçişli dikdörtgen
     pub fn rect_grad(&mut self, x: f32, y: f32, w: f32, h: f32, left: [f32; 4], right: [f32; 4]) {
+        if self.clip.is_some() {
+            let m = [(left[0] + right[0]) * 0.5, (left[1] + right[1]) * 0.5, (left[2] + right[2]) * 0.5, (left[3] + right[3]) * 0.5];
+            self.rect(x, y, w, h, m);
+            return;
+        }
         let u = self.atlas.white_uv;
         let i = self.verts.len() as u32;
         self.verts.push(UiVertex { pos: [x, y], uv: u, col: left });
@@ -170,12 +212,15 @@ impl UiRenderer {
         let mut glyphs = HashMap::new();
         let mut ascent = HashMap::new();
         let (mut cx, mut cy, mut row_h) = (6u32, 2u32, 0u32);
-        let chars: Vec<char> = (32u8..127).map(|c| c as char).chain("çğıöşüÇĞİÖŞÜ°·•→←↑↓×–—…".chars()).collect();
+        let chars: Vec<char> = (32u8..127).map(|c| c as char).chain("çğıöşüÇĞİÖŞÜâîûÂÎÛéáíóúñ°·•→←↑↓×–—…₺₂∞−✓●▶■◆★▲▼".chars()).collect();
         for (font, bytes) in [(Font::Bold, FONT_BOLD), (Font::Medium, FONT_MED)] {
             let f = fontdue::Font::from_bytes(bytes, fontdue::FontSettings::default()).expect("yazı tipi");
             let lm = f.horizontal_line_metrics(BASE_PX).map(|m| m.ascent).unwrap_or(BASE_PX * 0.8);
             ascent.insert(font, lm);
             for &ch in &chars {
+                if ch != ' ' && f.lookup_glyph_index(ch) == 0 {
+                    continue; // yazı tipinde yok → '?' gösterilir
+                }
                 let (m, bmp) = f.rasterize(ch, BASE_PX);
                 if cx + m.width as u32 + 2 >= ATLAS {
                     cx = 2;

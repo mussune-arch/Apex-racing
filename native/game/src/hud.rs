@@ -4,20 +4,10 @@
 use crate::physics::Vehicle;
 use apex_engine::ui::{Align, Font, UiBatch};
 
-pub struct HudInfo<'a> {
-    pub lap: u32,
-    pub laps: u32,
-    pub lap_time: f32,
-    pub best: Option<f32>,
-    pub last: Option<f32>,
-    pub track_name: &'a str,
-    pub car_name: &'a str,
-    pub fps: f32,
-    pub cam_name: &'a str,
-    pub msg: Option<(&'a str, f32)>,
-}
-
 pub fn fmt_time(t: f32) -> String {
+    if !t.is_finite() || t <= 0.0 {
+        return "-:--.---".into();
+    }
     let m = (t / 60.0).floor() as u32;
     let s = t - m as f32 * 60.0;
     format!("{m}:{s:06.3}")
@@ -25,10 +15,9 @@ pub fn fmt_time(t: f32) -> String {
 
 const WHITE: [f32; 4] = [1.0, 1.0, 1.0, 1.0];
 const DIM: [f32; 4] = [1.0, 1.0, 1.0, 0.55];
-const PANEL: [f32; 4] = [0.03, 0.04, 0.07, 0.62];
 const ACCENT: [f32; 4] = [1.0, 0.24, 0.16, 1.0];
 
-pub fn draw(ui: &mut UiBatch, w: f32, h: f32, v: &Vehicle, info: &HudInfo) {
+pub fn gauge(ui: &mut UiBatch, w: f32, h: f32, v: &Vehicle, mph: bool) {
     let s = (h / 720.0).clamp(0.6, 2.5);
 
     // ---- sağ alt: devir yayı + hız + vites
@@ -53,9 +42,9 @@ pub fn draw(ui: &mut UiBatch, w: f32, h: f32, v: &Vehicle, info: &HudInfo) {
         let a = a0 + span * f;
         ui.arc(cx, cy, r - 20.0 * s, r - 15.0 * s, a - 0.012, a + 0.012, DIM);
     }
-    let kmh = (v.speed * 3.6).round() as i32;
+    let kmh = (v.speed * if mph { 2.237 } else { 3.6 }).round() as i32;
     ui.text_shadow(&format!("{kmh}"), cx, cy - 52.0 * s, 64.0 * s, Font::Bold, Align::Center, WHITE);
-    ui.text(&"KM/H".to_string(), cx, cy + 12.0 * s, 13.0 * s, Font::Medium, Align::Center, DIM);
+    ui.text(if mph { "MPH" } else { "KM/H" }, cx, cy + 12.0 * s, 13.0 * s, Font::Medium, Align::Center, DIM);
     let gear = match v.gear {
         g if g < 0 => "R".to_string(),
         0 => "N".to_string(),
@@ -73,40 +62,4 @@ pub fn draw(ui: &mut UiBatch, w: f32, h: f32, v: &Vehicle, info: &HudInfo) {
         ui.rect(bx, by, bw * (v.nitro / v.spec.nitro_cap).clamp(0.0, 1.0), 6.0 * s, [0.3, 0.7, 1.0, 1.0]);
     }
 
-    // ---- sol üst: tur + süre
-    let px = 28.0 * s;
-    let py = 26.0 * s;
-    ui.slant(px, py, 270.0 * s, 112.0 * s, 10.0 * s, PANEL);
-    ui.rect(px, py, 4.0 * s, 112.0 * s, ACCENT);
-    ui.text(&"TUR".to_string(), px + 20.0 * s, py + 12.0 * s, 13.0 * s, Font::Medium, Align::Left, DIM);
-    ui.text(&format!("{}/{}", info.lap.min(info.laps), info.laps), px + 20.0 * s, py + 30.0 * s, 36.0 * s, Font::Bold, Align::Left, WHITE);
-    ui.text(&"SÜRE".to_string(), px + 120.0 * s, py + 12.0 * s, 13.0 * s, Font::Medium, Align::Left, DIM);
-    ui.text(&fmt_time(info.lap_time), px + 120.0 * s, py + 34.0 * s, 28.0 * s, Font::Bold, Align::Left, WHITE);
-    let best = info.best.map(fmt_time).unwrap_or_else(|| "-:--.---".into());
-    ui.text(&format!("EN İYİ  {best}"), px + 20.0 * s, py + 80.0 * s, 14.0 * s, Font::Medium, Align::Left, DIM);
-
-    // ---- üst orta: pist / araba
-    ui.text_shadow(&format!("{}  ·  {}", info.track_name, info.car_name), w / 2.0, 22.0 * s, 17.0 * s, Font::Medium, Align::Center, [1.0, 1.0, 1.0, 0.8]);
-
-    // ---- sağ üst: fps
-    ui.text(&format!("{:.0} FPS · {}", info.fps, info.cam_name), w - 20.0 * s, 18.0 * s, 13.0 * s, Font::Medium, Align::Right, DIM);
-
-    // ---- sol alt: tuşlar
-    ui.text(
-        &"W/S gaz-fren · A/D direksiyon · Boşluk el freni · Shift nitro · C kamera · R sıfırla · F11 tam ekran · Esc çıkış".to_string(),
-        20.0 * s,
-        h - 26.0 * s,
-        12.0 * s,
-        Font::Medium,
-        Align::Left,
-        [1.0, 1.0, 1.0, 0.42],
-    );
-
-    // ---- orta mesaj (tur zamanı vb.)
-    if let Some((m, t)) = info.msg {
-        let a = (t.min(1.0)).clamp(0.0, 1.0);
-        let mw = ui.measure(m, 30.0 * s, Font::Bold) + 60.0 * s;
-        ui.slant(w / 2.0 - mw / 2.0, h * 0.22, mw, 56.0 * s, 12.0 * s, [0.03, 0.04, 0.07, 0.7 * a]);
-        ui.text_shadow(m, w / 2.0, h * 0.22 + 11.0 * s, 30.0 * s, Font::Bold, Align::Center, [1.0, 1.0, 1.0, a]);
-    }
 }

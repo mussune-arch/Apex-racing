@@ -1,8 +1,31 @@
 // ============================================================
-//  Apex Racing — oyun verileri: arabalar, pistler, teknik özellik hesabı
-//  (js/data.js'in birebir karşılığı; stok parça + varsayılan ayar)
+//  Apex Racing — oyun verileri
+//  Arabalar, parçalar, ayarlar, kariyer ve başarımlar web sürümünün data.js'inden
+//  birebir dışa aktarılan game/data/web_data.json'dan okunur (tek kaynak).
 // ============================================================
 #![allow(dead_code)]
+use serde_json::Value;
+use std::sync::OnceLock;
+
+static DATA: OnceLock<Value> = OnceLock::new();
+
+/// web sürümünün tüm veri tabloları (CARS, PARTS, TUNE, CAREER, ACHIEVEMENTS, ...)
+pub fn db() -> &'static Value {
+    DATA.get_or_init(|| serde_json::from_str(include_str!("../data/web_data.json")).expect("web_data.json"))
+}
+
+pub fn f(v: &Value, k: &str) -> f32 {
+    v.get(k).and_then(|x| x.as_f64()).unwrap_or(0.0) as f32
+}
+pub fn fo(v: &Value, k: &str) -> Option<f32> {
+    v.get(k).and_then(|x| x.as_f64()).map(|x| x as f32)
+}
+pub fn s<'a>(v: &'a Value, k: &str) -> &'a str {
+    v.get(k).and_then(|x| x.as_str()).unwrap_or("")
+}
+pub fn b(v: &Value, k: &str) -> bool {
+    v.get(k).and_then(|x| x.as_bool()).unwrap_or(false)
+}
 
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub enum Drive {
@@ -11,12 +34,24 @@ pub enum Drive {
     Awd,
 }
 
+impl Drive {
+    pub fn name(self) -> &'static str {
+        match self {
+            Drive::Rwd => "RWD",
+            Drive::Fwd => "FWD",
+            Drive::Awd => "AWD",
+        }
+    }
+}
+
 #[derive(Clone, Debug)]
 pub struct CarDef {
-    pub id: &'static str,
-    pub name: &'static str,
-    pub class: &'static str,
-    pub model: &'static str,
+    pub id: String,
+    pub name: String,
+    pub class: String,
+    pub desc: String,
+    pub model: String,
+    pub price: f32,
     pub drive: Drive,
     pub mass: f32,
     pub hp: f32,
@@ -30,38 +65,117 @@ pub struct CarDef {
     pub tire_w: f32,
     pub front_weight: f32,
     pub cg_h: f32,
-    pub gears: &'static [f32],
+    pub gears: Vec<f32>,
     pub final_drive: f32,
     pub steer: f32,
     pub aero_base: f32,
-    pub color: [u8; 3],
+    pub color: String,
     pub body: [f32; 3], // L, W, H
     pub exclusive: bool,
     pub unlimited: bool,
+    pub ev: bool,
 }
 
-macro_rules! car {
-    ($id:expr, $name:expr, $cls:expr, $model:expr, $drive:expr, $mass:expr, $hp:expr, $peak:expr, $red:expr, $idle:expr, $cyl:expr,
-     $wb:expr, $tr:expr, $wr:expr, $tw:expr, $fw:expr, $cg:expr, $gears:expr, $fin:expr, $steer:expr, $aero:expr, $col:expr, $body:expr, $ex:expr, $un:expr) => {
-        CarDef {
-            id: $id, name: $name, class: $cls, model: $model, drive: $drive, mass: $mass, hp: $hp, peak_rpm: $peak, redline: $red, idle: $idle, cyl: $cyl,
-            wheelbase: $wb, track: $tr, wheel_r: $wr, tire_w: $tw, front_weight: $fw, cg_h: $cg, gears: $gears, final_drive: $fin, steer: $steer,
-            aero_base: $aero, color: $col, body: $body, exclusive: $ex, unlimited: $un,
-        }
-    };
+fn car_from(v: &Value) -> CarDef {
+    let body = &v["body"];
+    CarDef {
+        id: s(v, "id").into(),
+        name: s(v, "name").into(),
+        class: s(v, "cls").into(),
+        desc: s(v, "desc").into(),
+        model: s(v, "model").into(),
+        price: f(v, "price"),
+        drive: match s(v, "drive") {
+            "AWD" => Drive::Awd,
+            "FWD" => Drive::Fwd,
+            _ => Drive::Rwd,
+        },
+        mass: f(v, "mass"),
+        hp: f(v, "hp"),
+        peak_rpm: f(v, "peakRpm"),
+        redline: f(v, "redline"),
+        idle: f(v, "idle"),
+        cyl: f(v, "cyl") as u32,
+        wheelbase: f(v, "wheelbase"),
+        track: f(v, "track"),
+        wheel_r: f(v, "wheelR"),
+        tire_w: f(v, "tireW"),
+        front_weight: f(v, "frontWeight"),
+        cg_h: f(v, "cgH"),
+        gears: v["gears"].as_array().map(|a| a.iter().map(|x| x.as_f64().unwrap_or(1.0) as f32).collect()).unwrap_or_default(),
+        final_drive: f(v, "final"),
+        steer: f(v, "steer"),
+        aero_base: fo(v, "aeroBase").unwrap_or(0.5),
+        color: s(v, "color").into(),
+        body: [f(body, "L"), f(body, "W"), f(body, "H")],
+        exclusive: b(v, "exclusive"),
+        unlimited: b(v, "unlimited"),
+        ev: b(v, "ev"),
+    }
 }
 
+/// tüm arabalar (gizli araba dahil)
 pub fn cars() -> Vec<CarDef> {
-    use Drive::*;
-    vec![
-        car!("ctsv", "Cadillac CTS-V Race", "GT Sedan", "ctsv", Rwd, 1450., 500., 5400., 6800., 850., 8, 2.88, 1.62, 0.34, 0.28, 0.53, 0.46, &[2.97, 2.07, 1.43, 1.13, 0.92, 0.78], 3.7, 33., 0.5, [0xc8, 0x10, 0x2e], [4.9, 1.92, 1.40], false, false),
-        car!("clk", "Mercedes-Benz CLK DTM", "DTM Turing", "clk", Rwd, 1080., 470., 7000., 8500., 1000., 8, 2.72, 1.60, 0.33, 0.28, 0.51, 0.40, &[3.2, 2.3, 1.75, 1.4, 1.15, 0.96], 3.9, 32., 0.5, [0xc0, 0xc6, 0xcc], [4.65, 1.94, 1.25], false, false),
-        car!("m3gtr", "BMW M3 GTR", "GT2", "m3gtr", Rwd, 1120., 460., 7200., 8800., 1000., 8, 2.73, 1.62, 0.335, 0.29, 0.50, 0.42, &[3.1, 2.25, 1.72, 1.38, 1.15, 0.97], 3.8, 32., 0.5, [0xf5, 0xf5, 0xf5], [4.6, 1.96, 1.30], false, false),
-        car!("corvette", "Chevrolet Corvette C6.R", "GT1", "corvette", Rwd, 1245., 590., 5800., 7200., 850., 8, 2.69, 1.64, 0.34, 0.31, 0.50, 0.40, &[2.9, 2.1, 1.6, 1.28, 1.05, 0.88], 3.6, 31., 0.5, [0xff, 0xc2, 0x0e], [4.6, 2.0, 1.22], false, false),
-        car!("r8c", "Audi R8C", "Le Mans Prototip", "r8c", Rwd, 950., 610., 6500., 7800., 1100., 8, 2.73, 1.62, 0.33, 0.31, 0.42, 0.34, &[3.0, 2.2, 1.7, 1.38, 1.15, 0.98], 3.7, 30., 1.0, [0xd0, 0xd4, 0xda], [4.65, 1.98, 1.08], false, false),
-        car!("eb110", "Bugatti EB110 LM", "GT1 Süper Araba", "eb110", Rwd, 1250., 650., 7600., 8750., 1000., 12, 2.55, 1.60, 0.33, 0.3, 0.42, 0.38, &[3.1, 2.25, 1.73, 1.39, 1.15, 0.98], 3.6, 31., 0.5, [0x1f, 0x4f, 0xbf], [4.45, 1.94, 1.12], false, false),
-        car!("phantom", "APEX Phantom X", "Sana Özel · Sınırsız", "eb110", Awd, 1180., 1350., 7800., 9200., 1050., 12, 2.55, 1.60, 0.33, 0.32, 0.44, 0.34, &[2.9, 2.05, 1.58, 1.27, 1.04, 0.86], 3.4, 31., 1.1, [0x5a, 0x16, 0xd8], [4.45, 1.94, 1.12], true, true),
-    ]
+    db()["CARS"].as_array().unwrap().iter().map(car_from).collect()
+}
+pub fn car_by_id(id: &str) -> CarDef {
+    let all = cars();
+    all.iter().find(|c| c.id == id).cloned().unwrap_or_else(|| all[0].clone())
+}
+
+/// pistin web tanımı (açıklama vb.)
+pub fn track_json(id: &str) -> &'static Value {
+    db()["TRACKS"].as_array().unwrap().iter().find(|t| s(t, "id") == id).unwrap_or(&Value::Null)
+}
+
+pub fn parts() -> &'static Value {
+    &db()["PARTS"]
+}
+pub fn part_order() -> Vec<&'static str> {
+    db()["PART_ORDER"].as_array().unwrap().iter().map(|x| x.as_str().unwrap()).collect()
+}
+/// parçanın seviye tanımı
+pub fn part_level(k: &str, i: usize) -> &'static Value {
+    let lv = &parts()[k]["levels"];
+    let n = lv.as_array().map(|a| a.len()).unwrap_or(1);
+    &lv[i.min(n.saturating_sub(1))]
+}
+pub fn part_levels(k: &str) -> usize {
+    parts()[k]["levels"].as_array().map(|a| a.len()).unwrap_or(1)
+}
+
+/// fabrika ayarları (data.js defaultTune)
+pub fn default_tune(car: &CarDef) -> Value {
+    let mut t = serde_json::Map::new();
+    for g in db()["TUNE"].as_array().unwrap() {
+        for it in g["items"].as_array().unwrap() {
+            t.insert(s(it, "k").into(), it["d"].clone());
+        }
+    }
+    t.insert("final".into(), serde_json::json!(car.final_drive));
+    t.insert("diffLock".into(), Value::Null);
+    Value::Object(t)
+}
+
+/// yeni araba kaydı (parçalar, ayarlar, boya)
+pub fn default_car_save(car: &CarDef) -> Value {
+    let mut parts = serde_json::Map::new();
+    let mut owned = serde_json::Map::new();
+    for k in part_order() {
+        parts.insert(k.into(), serde_json::json!(0));
+        owned.insert(k.into(), serde_json::json!([0]));
+    }
+    let raw = db()["CARS"].as_array().unwrap().iter().find(|c| s(c, "id") == car.id).cloned().unwrap_or(Value::Null);
+    let mut paint = serde_json::json!({
+        "color": car.color, "finish": s(&raw, "finish"), "color2": "#111111", "rim": 0, "rimColor": "#c9ced6",
+        "caliper": "#d71920", "neon": "none", "tint": 0.75, "plate": "APEX", "livery": "none", "lcolor": "#ffffff", "number": 7
+    });
+    if let Some(dp) = raw.get("defPaint").and_then(|x| x.as_object()) {
+        for (k, v) in dp {
+            paint[k] = v.clone();
+        }
+    }
+    serde_json::json!({ "parts": parts, "owned": owned, "tune": default_tune(car), "paint": paint })
 }
 
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -193,6 +307,8 @@ pub struct Spec {
     pub launch_rpm: f32,
     pub ev: bool,
     pub unlimited: bool,
+    /// egzoz parçasının ses karakteri (0 stok … 3 düz boru)
+    pub exhaust_tone: f32,
 }
 
 pub fn torque_shape(rpm: f32, peak: f32, red: f32, ev: bool) -> f32 {
@@ -207,22 +323,69 @@ pub fn torque_shape(rpm: f32, peak: f32, red: f32, ev: bool) -> f32 {
     (1.0 - 0.55 * x * x).max(0.2)
 }
 
-/// Stok parçalar + varsayılan ayarlarla özellik hesabı (data.js computeSpec)
-pub fn compute_spec(car: &CarDef) -> Spec {
-    let redline = car.redline;
-    let hp = car.hp;
+/// Parça + ayardan fizik özelliği üret (data.js computeSpec'in birebir karşılığı)
+pub fn compute_spec(car: &CarDef, cs: &Value) -> Spec {
+    let p = &cs["parts"];
+    let t = &cs["tune"];
+    let pl = |k: &str| p.get(k).and_then(|x| x.as_u64()).unwrap_or(0) as usize;
+    let lv = |k: &str| part_level(k, pl(k));
+    let tv = |k: &str| fo(t, k);
+    let tvd = |k: &str, d: f32| fo(t, k).unwrap_or(d);
+    let power_mult = f(lv("engine"), "power") * f(lv("exhaust"), "power") * f(lv("ecu"), "power");
+    let redline = car.redline + f(lv("engine"), "rev") + f(lv("ecu"), "rev") + if pl("ecu") >= 2 { tvd("revLimit", 0.0) } else { 0.0 };
+    let hp = car.hp * power_mult;
     let mut max_shape: f32 = 0.0;
     let mut r = car.idle;
     while r <= redline {
-        max_shape = max_shape.max(torque_shape(r, car.peak_rpm, redline, false) * r);
+        max_shape = max_shape.max(torque_shape(r, car.peak_rpm, redline, car.ev) * r);
         r += 50.0;
     }
     let peak_torque = hp * 745.7 / (max_shape * 2.0 * std::f32::consts::PI / 60.0);
-    let wing = 0.5;
-    let cl_a = car.aero_base + 0.0 * (0.6 + wing * 0.8);
+
+    let susp = pl("suspension");
+    let sf = susp as f32;
+    let spring_f = (if susp >= 1 { tvd("springF", 52.0) } else { 46.0 + sf * 3.0 }) * 1000.0;
+    let spring_r = (if susp >= 1 { tvd("springR", 48.0) } else { 43.0 + sf * 3.0 }) * 1000.0;
+    let damper_f = (if susp >= 2 { tvd("damperF", 4.2) } else { 3.6 + sf * 0.4 }) * 1000.0;
+    let damper_r = (if susp >= 2 { tvd("damperR", 4.0) } else { 3.4 + sf * 0.4 }) * 1000.0;
+    let arb_f = (if susp >= 1 { tvd("arbF", 14.0) } else { 11.0 }) * 1000.0;
+    let arb_r = (if susp >= 1 { tvd("arbR", 10.0) } else { 8.0 }) * 1000.0;
+    let ride_f = (if susp >= 2 { tvd("rideF", 0.0) } else if susp == 1 { -20.0 } else { 0.0 }) / 1000.0;
+    let ride_r = (if susp >= 2 { tvd("rideR", 0.0) } else if susp == 1 { -20.0 } else { 0.0 }) / 1000.0;
+    let camber_f = if susp >= 2 { tvd("camberF", -1.0) } else { -0.8 };
+    let camber_r = if susp >= 2 { tvd("camberR", -0.6) } else { -0.5 };
+    let toe_r = if susp >= 3 { tvd("toeR", 0.1) } else { 0.1 };
+
+    let tires = lv("tires");
+    let gb = lv("gearbox");
+    let spread = if b(gb, "tunable") && pl("gearbox") >= 3 { tvd("gearSpread", 1.0) } else { 1.0 };
+    let n = car.gears.len();
+    let gears: Vec<f32> = car
+        .gears
+        .iter()
+        .enumerate()
+        .map(|(i, &g)| {
+            let mid = (n as f32 - 1.0) / 2.0;
+            if mid > 0.0 {
+                g * spread.powf((mid - i as f32) / mid * 0.5)
+            } else {
+                g
+            }
+        })
+        .collect();
+    let diff = lv("diff");
+    let lock = if b(diff, "tunable") && tv("diffLock").is_some() { tv("diffLock").unwrap() / 100.0 } else { f(diff, "lock") };
+    let aero = lv("aero");
+    let wing = if pl("aero") >= 2 { tvd("wing", 50.0) / 100.0 } else { 0.5 };
+    let cl_a = car.aero_base + f(aero, "cl") * (0.6 + wing * 0.8);
+    let steer = (car.steer + f(lv("steering"), "add")) * (tvd("steerLock", 100.0) / 100.0);
+    let weight_kg = f(lv("weight"), "kg");
+    let nitro = lv("nitro");
+    let turbo = lv("turbo");
+    let final_drive = if pl("gearbox") >= 2 && tv("final").map(|x| x != 0.0).unwrap_or(false) { tv("final").unwrap() } else { car.final_drive };
     Spec {
         drive: car.drive,
-        mass: car.mass,
+        mass: car.mass - weight_kg,
         hp,
         peak_torque,
         peak_rpm: car.peak_rpm,
@@ -233,48 +396,83 @@ pub fn compute_spec(car: &CarDef) -> Spec {
         track: car.track,
         wheel_r: car.wheel_r,
         tire_w: car.tire_w,
-        front_weight: car.front_weight,
+        front_weight: car.front_weight - weight_kg * 0.00005,
         cg_h: car.cg_h,
         l: car.body[0],
         w: car.body[1],
         h: car.body[2],
-        gears: car.gears.to_vec(),
-        final_drive: car.final_drive,
-        shift_time: 0.32,
-        lock: 0.08,
-        awd_rear: 0.62,
-        spring_f: 46_000.0,
-        spring_r: 43_000.0,
-        damper_f: 3_600.0,
-        damper_r: 3_400.0,
-        arb_f: 11_000.0,
-        arb_r: 8_000.0,
-        ride_f: 0.0,
-        ride_r: 0.0,
-        camber_f: -0.8,
-        camber_r: -0.5,
-        toe_r: 0.1,
-        press_f: 32.0,
-        press_r: 32.0,
-        mu: 1.0,
-        tail: 0.78,
-        drift_tire: false,
-        brake_torque: 2600.0,
-        brake_bias: 0.64,
-        hb_torque: 3200.0,
+        gears,
+        final_drive,
+        shift_time: f(gb, "shift"),
+        lock,
+        awd_rear: tvd("awdSplit", 62.0) / 100.0,
+        spring_f,
+        spring_r,
+        damper_f,
+        damper_r,
+        arb_f,
+        arb_r,
+        ride_f,
+        ride_r,
+        camber_f,
+        camber_r,
+        toe_r,
+        press_f: tvd("pressF", 32.0),
+        press_r: tvd("pressR", 32.0),
+        mu: f(tires, "mu"),
+        tail: f(tires, "tail"),
+        drift_tire: b(tires, "drift"),
+        brake_torque: f(lv("brakes"), "torque") * if pl("brakes") >= 2 { tvd("brakePow", 100.0) / 100.0 } else { 1.0 },
+        brake_bias: (if pl("brakes") >= 1 { tvd("brakeBias", 64.0) } else { 64.0 }) / 100.0,
+        hb_torque: 3200.0 * (tvd("hbPow", 100.0) / 100.0),
         cl_a,
-        aero_bal: 0.40,
-        cd_a: 0.72,
-        steer: car.steer,
-        steer_speed: 1.0,
-        boost: 0.0,
-        turbo_lag: 0.0,
-        nitro_cap: 0.0,
-        nitro_pow: 0.0,
-        launch_rpm: 3000.0,
-        ev: false,
+        aero_bal: (if pl("aero") >= 1 { tvd("aeroBal", 40.0) } else { 40.0 }) / 100.0,
+        cd_a: 0.72 + f(aero, "drag"),
+        steer,
+        steer_speed: tvd("steerSpeed", 100.0) / 100.0,
+        boost: f(turbo, "boost") * if pl("turbo") >= 1 { tvd("boost", 100.0) / 100.0 } else { 0.0 },
+        turbo_lag: f(turbo, "lag"),
+        nitro_cap: f(nitro, "cap") * if pl("nitro") >= 1 { 2.0 - tvd("nitroPow", 100.0) / 100.0 } else { 1.0 },
+        nitro_pow: f(nitro, "pow") * if pl("nitro") >= 1 { tvd("nitroPow", 100.0) / 100.0 } else { 1.0 },
+        launch_rpm: if car.ev { 0.0 } else if pl("ecu") >= 2 { tvd("launch", 3500.0) } else { 3000.0 },
+        ev: car.ev,
         unlimited: car.unlimited,
+        exhaust_tone: f(lv("exhaust"), "tone"),
     }
+}
+
+pub struct Rating {
+    pub power: f32,
+    pub speed: f32,
+    pub grip: f32,
+    pub accel: f32,
+    pub brake: f32,
+    pub top: f32,
+}
+
+/// garaj çubukları için kaba puanlar (data.js ratingOf)
+pub fn rating_of(s: &Spec) -> Rating {
+    let pw = (s.hp * (1.0 + s.boost * 0.8)) / s.mass;
+    let top = est_top_speed(s);
+    Rating {
+        power: (pw / 0.75).min(1.0),
+        speed: ((top - 150.0) / 230.0).min(1.0),
+        grip: ((s.mu - 0.85) / 0.6 + s.cl_a * 0.08).min(1.0),
+        accel: (pw / 0.7 * if s.drive == Drive::Awd { 1.1 } else { 1.0 }).min(1.0),
+        brake: (s.brake_torque / 4600.0).min(1.0),
+        top,
+    }
+}
+
+pub fn est_top_speed(s: &Spec) -> f32 {
+    if s.unlimited {
+        return 999.0;
+    }
+    let g = s.gears[s.gears.len() - 1] * s.final_drive;
+    let v_gear = s.redline * 2.0 * std::f32::consts::PI / 60.0 / g * s.wheel_r;
+    let p = s.hp * 745.7 * (1.0 + s.boost * 0.7) * 0.9;
+    let v_drag = (p / (0.5 * 1.2 * (s.cd_a + s.cl_a * 0.05))).cbrt();
+    v_gear.min(v_drag) * 3.6
 }
 
 /// Modelin gerçek ölçülerini araca uygula (data.js applyKitDims)
@@ -285,4 +483,66 @@ pub fn apply_kit_dims(car: &mut CarDef, kit: &apex_engine::assets::CarKit) -> f3
     car.tire_w = kit.tire_w * sc;
     car.body = [kit.length * sc, kit.width * sc, kit.height * sc];
     sc
+}
+
+/// seviye (data.js levelOf)
+pub fn level_of(xp: f64) -> (u32, f64, f64) {
+    let (mut lvl, mut need, mut x) = (1u32, 1000.0f64, xp);
+    while x >= need {
+        x -= need;
+        lvl += 1;
+        need = (need * 1.25).round();
+    }
+    (lvl, x, need)
+}
+
+/// gizli kod özeti (data.js cyrb53) — kodun kendisi saklanmaz
+fn cyrb53(st: &str, seed: u32) -> String {
+    let mut h1: u32 = 0xdeadbeef ^ seed;
+    let mut h2: u32 = 0x41c6ce57 ^ seed;
+    for ch in st.encode_utf16() {
+        let c = ch as u32;
+        h1 = (h1 ^ c).wrapping_mul(2654435761);
+        h2 = (h2 ^ c).wrapping_mul(1597334677);
+    }
+    h1 = (h1 ^ (h1 >> 16)).wrapping_mul(2246822507) ^ (h2 ^ (h2 >> 13)).wrapping_mul(3266489909);
+    h2 = (h2 ^ (h2 >> 16)).wrapping_mul(2246822507) ^ (h1 ^ (h1 >> 13)).wrapping_mul(3266489909);
+    let v: u64 = 4294967296u64 * (2097151 & h2) as u64 + h1 as u64;
+    // 36 tabanı
+    let digits = b"0123456789abcdefghijklmnopqrstuvwxyz";
+    let mut n = v;
+    let mut out = Vec::new();
+    if n == 0 {
+        out.push(b'0');
+    }
+    while n > 0 {
+        out.push(digits[(n % 36) as usize]);
+        n /= 36;
+    }
+    out.reverse();
+    String::from_utf8(out).unwrap()
+}
+
+pub fn redeem_code(code: &str) -> Option<&'static str> {
+    let norm: String = code.replace('İ', "I").to_uppercase().chars().filter(|c| c.is_ascii_alphanumeric()).collect();
+    let h = cyrb53(&format!("apex:{norm}"), 7);
+    if h == "o1o9oistxb" {
+        Some("phantom")
+    } else {
+        None
+    }
+}
+
+/// "#rrggbb" → doğrusal RGB
+pub fn hex_lin(h: &str) -> [f32; 3] {
+    let h = h.trim_start_matches('#');
+    let c = |i: usize| u8::from_str_radix(h.get(i..i + 2).unwrap_or("80"), 16).unwrap_or(128) as f32 / 255.0;
+    let lin = |x: f32| if x <= 0.04045 { x / 12.92 } else { ((x + 0.055) / 1.055).powf(2.4) };
+    [lin(c(0)), lin(c(2)), lin(c(4))]
+}
+/// "#rrggbb" → sRGB 0..1 (arayüz rengi)
+pub fn hex_srgb(h: &str, a: f32) -> [f32; 4] {
+    let h = h.trim_start_matches('#');
+    let c = |i: usize| u8::from_str_radix(h.get(i..i + 2).unwrap_or("80"), 16).unwrap_or(128) as f32 / 255.0;
+    [c(0), c(2), c(4), a]
 }
